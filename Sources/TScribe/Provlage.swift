@@ -24,6 +24,8 @@ struct Provlage {
         var mapp: String?
         var fel: String?
         var senastKlar: String?
+        var avbrutna: [String] = []
+        var tyst = false
 
         func encode(to e: Encoder) throws {
             var c = e.container(keyedBy: Nyckel.self)
@@ -31,8 +33,10 @@ struct Provlage {
             try c.encode(mapp, forKey: .mapp)          // null skrivs ut, inte utelämnas
             try c.encode(fel, forKey: .fel)
             try c.encode(senastKlar, forKey: .senastKlar)
+            try c.encode(avbrutna, forKey: .avbrutna)
+            try c.encode(tyst, forKey: .tyst)
         }
-        enum Nyckel: String, CodingKey { case tillstand, mapp, fel, senastKlar }
+        enum Nyckel: String, CodingKey { case tillstand, mapp, fel, senastKlar, avbrutna, tyst }
     }
 
     func skriv(_ t: Tillstand) {

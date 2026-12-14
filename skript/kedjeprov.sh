@@ -4,7 +4,8 @@
 #
 #   skript/kedjeprov.sh [fall …]     utan fall körs alla som hör till grundprovet
 #
-# Steg 3: fallen hel (förenklad: slutar vid stängd fil) och ombyggd.
+# Fall hittills: hel (förenklad: slutar vid stängd fil), ombyggd, vaken och dodad (första halvan:
+# filen efter pkill -9, och att den hittas som avbruten vid nästa start).
 # Förutsättning: ägaren har godkänt inspelningsbehörigheten för TScribe.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -74,11 +75,13 @@ fall_hel() {
   if ! vanta_pa "$rot" spelarIn 15; then
     underkant "$namn" "inspelningen startade inte (fel: $(falt "$rot" fel))"; pkill -x TScribeSpelare; avsluta_app; return
   fi
+  [ -n "${UNDER_INSPELNING:-}" ] && "$UNDER_INSPELNING" "$rot"
   # Vänta tills spelaren är klar (klippet + väntan + marginal).
   for _ in $(seq 1 $((klipplangd + 20))); do pgrep -x TScribeSpelare >/dev/null || break; sleep 1; done
   sleep 1
   open "tscribe://stoppa"
   if ! vanta_pa "$rot" redo 20; then underkant "$namn" "stoppet nådde inte redo"; avsluta_app; return; fi
+  [ -n "${EFTER_STOPP:-}" ] && "$EFTER_STOPP" "$rot"
   avsluta_app
 
   mapp="$(find "$rot/Transkriberingar" -mindepth 1 -maxdepth 1 -type d | head -1)"
@@ -112,12 +115,57 @@ fall_ombyggd() {
   if [ $UNDERKANDA -eq $fore_antal ]; then godkant ombyggd; else underkant ombyggd "hel gick inte igenom efter ombyggnad"; fi
 }
 
+# pmset -g assertions: en rad för TScribe under inspelning och ingen efteråt (avsnitt 4).
+VAKEN_UNDER=""; VAKEN_EFTER=""
+vaken_under() { sleep 2; pmset -g assertions | grep -c 'TScribe spelar in' >/dev/null && VAKEN_UNDER=ja || VAKEN_UNDER=nej; }
+vaken_efter() { sleep 1; pmset -g assertions | grep -c 'TScribe spelar in' >/dev/null && VAKEN_EFTER=ja || VAKEN_EFTER=nej; }
+fall_vaken() {
+  local fore=$UNDERKANDA
+  UNDER_INSPELNING=vaken_under EFTER_STOPP=vaken_efter fall_hel "vaken (hel)"
+  if [ $UNDERKANDA -ne $fore ]; then underkant vaken "hel gick inte igenom"; return; fi
+  if [ "$VAKEN_UNDER" != ja ]; then underkant vaken "ingen rad för TScribe i pmset under inspelning"; return; fi
+  if [ "$VAKEN_EFTER" != nej ]; then underkant vaken "raden för TScribe fanns kvar efter stopp"; return; fi
+  godkant vaken
+}
+
+# Spela in 20 sekunder, pkill -9, kontrollera filen, starta igen och se att mappen räknas som avbruten.
+fall_dodad() {
+  local rot klipp mapp m l
+  rot="$(mktemp -d /tmp/tscribe-prov.XXXXXX)"
+  klipp="$(skapa_klipp "$rot" sv-a Alva)"
+  if ! starta_app "$rot"; then underkant dodad "appen nådde inte redo i provläge"; return; fi
+  open -n "$SPELARE" --args "$klipp"
+  sleep 1
+  open "tscribe://spela-in?paket=$SPELARE_ID"
+  if ! vanta_pa "$rot" spelarIn 15; then underkant dodad "inspelningen startade inte (fel: $(falt "$rot" fel))"; pkill -x TScribeSpelare; avsluta_app; return; fi
+  mapp="$(falt "$rot" mapp)"
+  sleep 20
+  pkill -9 -x TScribe
+  pkill -x TScribeSpelare
+  sleep 1
+  m="$(verktyg mat "$mapp/inspelning.mov")"
+  l="$(echo "$m" | awk '/^LANGD/ { print $2 }')"
+  echo "  dodad: efter pkill -9: $m"
+  if [ -z "$l" ]; then underkant dodad "inspelning.mov går inte att läsa: $m"; return; fi
+  if ! awk -v l="$l" 'BEGIN { exit !(l >= 14) }'; then underkant dodad "bara $l s gick att läsa"; return; fi
+  if ! starta_app "$rot"; then underkant dodad "appen nådde inte redo efter omstart"; return; fi
+  if ! plutil -extract avbrutna json -o - "$rot/tillstand.json" | grep -qF "$(basename "$mapp")"; then
+    underkant dodad "mappen fanns inte bland avbrutna efter omstart"; avsluta_app; return
+  fi
+  avsluta_app
+  # Andra halvan (transkribera-avbruten) kommer i steg 13.
+  godkant "dodad (första halvan)"
+  rm -rf "$rot"
+}
+
 FALL=("$@")
-[ ${#FALL[@]} -eq 0 ] && FALL=(hel ombyggd)
+[ ${#FALL[@]} -eq 0 ] && FALL=(hel ombyggd vaken dodad)
 for f in "${FALL[@]}"; do
   case "$f" in
     hel) fall_hel ;;
     ombyggd) fall_ombyggd ;;
+    vaken) fall_vaken ;;
+    dodad) fall_dodad ;;
     *) underkant "$f" "okänt fall" ;;
   esac
 done

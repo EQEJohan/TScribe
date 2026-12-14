@@ -16,8 +16,12 @@ public final class Filskrivare: @unchecked Sendable {
     private var forsta = CMTime.invalid
     private var slut = CMTime.invalid
     private var tappade = 0
+    private var vakt = Tystnadsvakt()
+    private let vidTystnad: (@Sendable (Bool) -> Void)?
 
-    public init(mapp: URL) throws {
+    /// `vidTystnad` anropas, på skrivarens kö, när tystnadsvakten slår till (sant) och när ljudet kommer tillbaka (falskt).
+    public init(mapp: URL, vidTystnad: (@Sendable (Bool) -> Void)? = nil) throws {
+        self.vidTystnad = vidTystnad
         fil = mapp.appendingPathComponent(Inspelningsmapp.inspelning)
         skrivare = try AVAssetWriter(outputURL: fil, fileType: .mov)
         skrivare.initialMovieFragmentInterval = CMTime(seconds: 1, preferredTimescale: 600)
@@ -45,6 +49,10 @@ public final class Filskrivare: @unchecked Sendable {
     /// Antal buffertar som inte kunde skrivas (skrivaren var inte redo eller hade fallerat).
     public var tappadeBuffertar: Int { ko.sync { tappade } }
 
+    /// Sant medan tystnadsvakten är utlöst, och om den har slagit till någon gång under inspelningen (2.5).
+    public var tyst: Bool { ko.sync { vakt.tyst } }
+    public var tystnadHarSlagitTill: Bool { ko.sync { vakt.harSlagitTill } }
+
     /// Skrivarens fel, om den har fallerat (till exempel för att disken är full).
     public var fel: Error? { ko.sync { skrivare.status == .failed ? skrivare.error : nil } }
 
@@ -58,8 +66,12 @@ public final class Filskrivare: @unchecked Sendable {
                 forsta = pts
                 startad = true
             }
+            let langd = Self.langd(buffert)
+            let fore = vakt.tyst
+            vakt.buffert(tid: (pts - forsta).seconds, langd: langd.seconds, niva: Tystnadsvakt.niva(buffert))
+            if vakt.tyst != fore { vidTystnad?(vakt.tyst) }
             guard ingang.isReadyForMoreMediaData, ingang.append(buffert) else { tappade += 1; return }
-            slut = pts + Self.langd(buffert)
+            slut = pts + langd
         }
     }
 

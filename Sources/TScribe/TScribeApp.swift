@@ -10,8 +10,7 @@ struct TScribeApp: App {
         MenuBarExtra {
             Meny(tillstand: delegat.tillstand)
         } label: {
-            // Vilar: SF-symbolen waveform som mallbild (7.1). Röd prick och timglas kommer i steg 4 och 14.
-            Image(systemName: "waveform")
+            Etikett(tillstand: delegat.tillstand)
         }
         .menuBarExtraStyle(.menu)
     }
@@ -37,5 +36,17 @@ final class Appdelegat: NSObject, NSApplicationDelegate {
             NSApp.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+}
+
+/// Ikonen i menyraden (7.1). Timglaset kommer i steg 14.
+struct Etikett: View {
+    @ObservedObject var tillstand: Apptillstand
+
+    var body: some View {
+        switch tillstand.inspelning {
+        case .spelarIn: Image(nsImage: Ikon.spelarIn)
+        default: Image(nsImage: Ikon.vilar)
+        }
     }
 }

@@ -15,18 +15,37 @@ final class Apptillstand: ObservableObject {
 
     @Published private(set) var inspelning: Inspelning = .vilar
     @Published private(set) var senasteFel: String?
+    /// Tystnadsvakten har slagit till och ljudet har inte kommit tillbaka (2.5).
+    @Published private(set) var tyst = false
+    /// Räknas upp en gång i sekunden under inspelning, så att menyn visar rätt tid när den öppnas.
+    @Published private(set) var tick = 0
+    /// Avbrutna inspelningar som hittades vid start (3.4). Menyraden kommer i steg 13.
+    @Published private(set) var avbrutna: [URL] = []
 
     let provlage: Provlage?
     private let fangst: Ljudfangst = SkarmfangstLjud()
     private var skrivare: Filskrivare?
+    private let vakenhet = Vakenhet()
+    private var timer: Timer?
 
     init(provlage: Provlage?) {
         self.provlage = provlage
         if let provlage {
             Logg.skriv("Startad i provläge, rot \(provlage.rot.path)")
-            skrivTillstand()
         } else {
             Logg.skriv("Startad")
+        }
+        sokAvbrutna()
+        skrivTillstand()
+    }
+
+    /// Letar efter mappar med inspelning.mov, eller ljud.m4a utan transkript (3.4, 9.1).
+    func sokAvbrutna() {
+        var aktiva = Set<URL>()
+        if case let .spelarIn(mapp, _) = inspelning { aktiva.insert(mapp) }
+        avbrutna = Inspelningsmapp.avbrutna(i: transkriberingar, aktiva: aktiva)
+        if !avbrutna.isEmpty {
+            Logg.skriv("Avbrutna inspelningar: \(avbrutna.map(\.lastPathComponent).joined(separator: ", "))")
         }
     }
 
@@ -59,7 +78,9 @@ final class Apptillstand: ObservableObject {
             let namn = Mappnamn.ledigt(Mappnamn.startnamn(start), i: transkriberingar)
             mapp = transkriberingar.appendingPathComponent(namn, isDirectory: true)
             try FileManager.default.createDirectory(at: mapp, withIntermediateDirectories: false)
-            skrivare = try Filskrivare(mapp: mapp)
+            skrivare = try Filskrivare(mapp: mapp) { [weak self] tyst in
+                Task { @MainActor in self?.tystnad(tyst) }
+            }
         } catch {
             Logg.skriv("Kunde inte skapa inspelningens mapp eller fil: \(error)")
             inspelning = .vilar
@@ -78,7 +99,12 @@ final class Apptillstand: ObservableObject {
             return
         }
         self.skrivare = skrivare
+        tyst = false
+        vakenhet.borja()
         inspelning = .spelarIn(mapp: mapp, start: start)
+        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+            Task { @MainActor in self?.tick &+= 1 }
+        }
         Logg.skriv("Spelar in till \(mapp.path)")
         skrivTillstand()
     }
@@ -103,6 +129,11 @@ final class Apptillstand: ObservableObject {
     }
 
     private func stangFil(_ mapp: URL) async {
+        timer?.invalidate()
+        timer = nil
+        tyst = false
+        // Släpps när transkriberingen är klar, när den finns (steg 8); tills dess vid stopp (avsnitt 4).
+        defer { vakenhet.slappa() }
         guard let skrivare else { return }
         self.skrivare = nil
         do {
@@ -113,6 +144,14 @@ final class Apptillstand: ObservableObject {
         } catch {
             Logg.skriv("Filen kunde inte stängas: \(error)")
         }
+    }
+
+    private func tystnad(_ tyst: Bool) {
+        guard case .spelarIn = inspelning else { return }
+        self.tyst = tyst
+        Logg.skriv(tyst ? "Tystnadsvakten slog till: inget ljud på 20 sekunder" : "Ljudet kom tillbaka")
+        // Notisen (avsnitt 8) skickas från steg 10.
+        skrivTillstand()
     }
 
     // MARK: Fel
@@ -178,7 +217,8 @@ final class Apptillstand: ObservableObject {
 
     private func skrivTillstand() {
         guard let provlage else { return }
-        var t = Provlage.Tillstand(tillstand: "redo", mapp: nil, fel: senasteFel, senastKlar: nil)
+        var t = Provlage.Tillstand(tillstand: "redo", mapp: nil, fel: senasteFel, senastKlar: nil,
+                                   avbrutna: avbrutna.map(\.path), tyst: tyst)
         if case let .spelarIn(mapp, _) = inspelning {
             t.tillstand = "spelarIn"; t.mapp = mapp.path
         } else if senasteFel != nil {

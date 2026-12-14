@@ -16,8 +16,14 @@ struct Meny: View {
         case .startar, .stoppar:
             Button("Spela in från \(Appnamn.namn(Installningar.fangstPaketID))") {}
                 .disabled(true)
-        case .spelarIn:
-            // Tillfällig rad i steg 3; ersätts av rubrikraden och Stoppa och transkribera… i steg 4 och 5.
+        case let .spelarIn(_, start):
+            let app = Appnamn.namn(Installningar.fangstPaketID)
+            let _ = tillstand.tick
+            Text("Spelar in från \(app) – \(Tidstext.langd(Date().timeIntervalSince(start)))")
+            if tillstand.tyst {
+                Label("Inget ljud från \(app) de senaste 20 sekunderna", systemImage: "exclamationmark.triangle")
+            }
+            // Tillfällig rad; ersätts av Stoppa och transkribera… i steg 5.
             Button("Stoppa") {
                 Task { await tillstand.stoppa() }
             }
@@ -54,5 +60,14 @@ enum Platser {
     static func modellFinns(sprak: String) -> Bool {
         let fil = sprak == "en" ? "whisper-large-v3.bin" : "kb-whisper-large.bin"
         return FileManager.default.fileExists(atPath: modeller.appendingPathComponent(fil).path)
+    }
+}
+
+/// Tider i menyn (7.2): m.ss, över en timme h.mm.ss.
+enum Tidstext {
+    static func langd(_ sekunder: TimeInterval) -> String {
+        let s = max(0, Int(sekunder))
+        let (h, m, sek) = (s / 3600, (s % 3600) / 60, s % 60)
+        return h > 0 ? String(format: "%d.%02d.%02d", h, m, sek) : String(format: "%d.%02d", m, sek)
     }
 }

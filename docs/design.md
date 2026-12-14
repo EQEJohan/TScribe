@@ -1637,3 +1637,12 @@ Macen: macOS 26.5 (25F71), arm64, bara kommandoradsverktygen (`/Library/Develope
 - **`kedjeprov.sh`** har i steg 3 fallen `hel` (förenklad: slutar vid stängd fil och kontrollerar att `inspelning.mov` går att läsa, är minst lika lång som klippet och högst tolv sekunder längre, och inte är tyst) och `ombyggd`. Spelaren startas med `--vanta 3`, så att inspelningen hinner börja innan klippet spelas.
 - **`KraschTest` på Macen:** efter `SIGKILL` vid 20 skrivna sekunder gick 15,96 sekunder att läsa, effektivvärde −14 dBFS. Fragmentskrivningen håller alltså, och reservvägen i 3.5 behövs inte.
 - Ägaren rapporterade inte om systemet visar en inspelningssymbol i menyraden; det antecknas när det är känt.
+
+### Steg 4 (2026-12-14)
+
+- **Tystnadsvakten ligger i kärnan** (`Tystnadsvakt`) och matas av `Filskrivare` med varje bufferts nivå och tidsstämpel. Den räknar på buffertarnas tid, inte på klockan, eftersom ScreenCaptureKit skickar buffertar även när appen är tyst (2.4, utfall i steg 3). Menyraden visas så länge det är tyst och försvinner när ljudet kommer tillbaka; `harSlagitTill` gäller hela inspelningen, så att notisen i steg 10 bara skickas en gång.
+- **Ikonen med röd prick** ritas som en bild som inte är mallbild, där vågformen tonas i menyradens textfärg (`labelColor`) när bilden ritas, så att den följer ljus och mörk menyrad. Ägaren har sett den i menyraden.
+- **Tiden i menyn:** under inspelning räknar appen upp ett värde en gång i sekunden, så att menyn har rätt tid när den öppnas. Det kostar en uppdatering i sekunden under inspelning och ingenting annars.
+- **Tillståndsfilen** har två fält utöver 14.3: `avbrutna` (sökvägarna till de avbrutna mappar som hittades vid start, 3.4) och `tyst` (tystnadsvakten är utlöst). Kedjeprovets `dodad` läser `avbrutna`.
+- **Vakenheten släpps vid stopp** tills transkriberingen finns (steg 8); därefter släpps den när transkriberingen är klar, som avsnitt 4 säger.
+- **`kedjeprov.sh`** har fått fallen `vaken` och `dodad` (första halvan, och dessutom att mappen hittas som avbruten vid nästa start). Utfall på Macen: `pmset -g assertions` visar `PreventUserIdleSystemSleep named: "TScribe spelar in"` under inspelning och ingenting efteråt (avsnitt 4 bekräftat). Efter `pkill -9` vid 20 sekunder gick 15,96 sekunder att läsa.
