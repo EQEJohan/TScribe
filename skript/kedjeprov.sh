@@ -4,7 +4,7 @@
 #
 #   skript/kedjeprov.sh [fall …]     utan fall körs alla som hör till grundprovet
 #
-# Fall hittills: hel (förenklad: slutar vid ljud.m4a), namn (namnen på mapparna och avsluta under
+# Fall hittills: hel (förenklad: slutar vid ljud.m4a och ljud-16k.wav), namn (namnen på mapparna och avsluta under
 # inspelning), ombyggd, vaken och dodad (första halvan: filen efter pkill -9, och att den hittas som
 # avbruten vid nästa start).
 # Förutsättning: ägaren har godkänt inspelningsbehörigheten för TScribe.
@@ -88,7 +88,10 @@ fall_hel() {
   mapp="$rot/Transkriberingar/$(date +%Y-%m-%d)_Kedjeprov"
   if [ ! -d "$mapp" ]; then underkant "$namn" "mappen heter inte <datum>_Kedjeprov: $(ls "$rot/Transkriberingar")"; return; fi
   if [ -e "$mapp/inspelning.mov" ]; then underkant "$namn" "inspelning.mov finns kvar"; return; fi
-  if [ "$(ls "$mapp")" != "ljud.m4a" ]; then underkant "$namn" "mappen innehåller annat än ljud.m4a: $(ls "$mapp" | tr '\n' ' ')"; return; fi
+  # Steg 6: ljud-16k.wav ligger kvar tills transkriberingen finns (steg 8). Omvandlingen görs efter redo.
+  for _ in $(seq 1 20); do [ -f "$mapp/ljud-16k.wav" ] && break; sleep 0.5; done
+  if [ "$(ls "$mapp" | tr '\n' ' ')" != "ljud-16k.wav ljud.m4a " ]; then underkant "$namn" "mappen innehåller inte ljud.m4a och ljud-16k.wav: $(ls "$mapp" | tr '\n' ' ')"; return; fi
+  if ! afinfo "$mapp/ljud-16k.wav" | grep -qE '1 ch, +16000 Hz, Int16'; then underkant "$namn" "ljud-16k.wav har fel format: $(afinfo "$mapp/ljud-16k.wav" | grep 'Data format')"; return; fi
   m="$(verktyg mat "$mapp/ljud.m4a")"
   l="$(echo "$m" | awk '/^LANGD/ { print $2 }')"
   db="$(echo "$m" | awk '/^LANGD/ { print $6 }')"

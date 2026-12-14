@@ -237,10 +237,10 @@ let ut = AVAssetReaderAudioMixOutput(audioTracks: ljudspar, audioSettings: [
 // Läs buffertar från `ut` och skriv dem till ljud-16k.wav med AVAudioFile eller AVAssetWriter(fileType: .wav).
 ```
 
-- Att `AVAssetReaderAudioMixOutput` både byter samplingsfrekvens och mixar ner till mono med de här inställningarna är **att verifiera på Macen**. Prövas med `afinfo ljud-16k.wav`, som ska visa `1 ch, 16000 Hz, Int16`.
-- Reservväg, också Apples egen: `/usr/bin/afconvert -f WAVE -d LEI16@16000 -c 1 ljud.m4a ljud-16k.wav` som underprocess **(att verifiera på Macen)**. Samma kommando är facit när den egna omvandlingen prövas.
+- Att `AVAssetReaderAudioMixOutput` både byter samplingsfrekvens och mixar ner till mono med de här inställningarna är **att verifiera på Macen**. Prövas med `afinfo ljud-16k.wav`, som ska visa `1 ch, 16000 Hz, Int16`. *Utfall på Macen, steg 6:* den gör båda; `afinfo` visar `1 ch, 16000 Hz, Int16`.
+- Reservväg, också Apples egen: `/usr/bin/afconvert -f WAVE -d LEI16@16000 -c 1 ljud.m4a ljud-16k.wav` som underprocess **(att verifiera på Macen)**. Samma kommando är facit när den egna omvandlingen prövas. *Utfall i steg 6:* kommandot fungerar som det står och ger samma längd som appens omvandling, inom en millisekund (39,5618 mot 39,5614 sekunder). Reservvägen behövs inte.
 - `ljud-16k.wav` är cirka 58 MB för 30 minuter. Den ligger i inspelningens mapp och tas bort när transkriberingen har lyckats.
-- Tid: några sekunder för 30 minuter **(att verifiera på Macen)**.
+- Tid: några sekunder för 30 minuter **(att verifiera på Macen)**. *Utfall i steg 6:* 0,14 sekunder för 40 sekunder ljud i testet; 30 minuter väntas alltså ta runt sex sekunder. Mäts på riktigt i steg 9.
 
 ## 6. Transkribering med whisper.cpp
 
@@ -1655,3 +1655,10 @@ Macen: macOS 26.5 (25F71), arm64, bara kommandoradsverktygen (`/Library/Develope
 - **Omdöpningen görs efter ompackningen,** med `Mappnamn.ledigt(…, utom:)` så att en mapp aldrig krockar med sig själv. Misslyckas den behåller mappen klockslaget och felet loggas.
 - **Frågan vid Avsluta** (7.4) visas bara utanför provläge. I provläge stänger `avsluta` filen och packar om den utan fråga.
 - **`kedjeprov.sh`** har fått fallet `namn`: `namn=Prov/ett` ger `<datum>_Prov-ett`, utan namn blir det `<datum>_<TT.MM>`, och `avsluta` under inspelning lämnar `ljud.m4a` och ingen `inspelning.mov`. `hel` kontrollerar nu att mappen heter `<datum>_Kedjeprov` och bara innehåller `ljud.m4a`.
+
+### Steg 6 (2026-12-14)
+
+- **Omvandlingen görs direkt efter stoppet,** utanför den kö som ännu inte finns (steg 14), och tillståndsfilen säger `arbetar` under tiden och `redo` efteråt. Så betyder `redo` redan nu att inget bearbetas, som 14.3 säger. En ny inspelning kan startas under omvandlingen.
+- **Källan är `ljud.m4a`, eller `inspelning.mov` om ompackningen misslyckades** (avsnitt 11).
+- **En halvfärdig `ljud-16k.wav` tas bort** om omvandlingen misslyckas.
+- **`kedjeprov.sh` `hel`** kontrollerar nu att mappen innehåller `ljud.m4a` och `ljud-16k.wav` och inget annat, och att `afinfo` visar `1 ch, 16000 Hz, Int16`.

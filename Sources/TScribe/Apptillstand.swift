@@ -17,6 +17,8 @@ final class Apptillstand: ObservableObject {
     @Published private(set) var senasteFel: String?
     /// Tystnadsvakten har slagit till och ljudet har inte kommit tillbaka (2.5).
     @Published private(set) var tyst = false
+    /// Något bearbetas efter stopp (omvandling; senare kön i 7.2).
+    @Published private(set) var arbetar = false
     /// Räknas upp en gång i sekunden under inspelning, så att menyn visar rätt tid när den öppnas.
     @Published private(set) var tick = 0
     /// Avbrutna inspelningar som hittades vid start (3.4). Menyraden kommer i steg 13.
@@ -119,9 +121,28 @@ final class Apptillstand: ObservableObject {
         inspelning = .stoppar
         await fangst.stoppa()
         await stangFil(mapp)
-        _ = await efterStopp(mapp: mapp, start: start, namn: val.namn)
+        let slutmapp = await efterStopp(mapp: mapp, start: start, namn: val.namn)
         inspelning = .vilar
+        // Omvandlingen till 16 kHz (avsnitt 5). Görs här tills kön finns (steg 14); ljud-16k.wav
+        // ligger kvar i mappen tills transkriberingen finns (steg 8). Tillståndet är "arbetar" under tiden.
+        arbetar = true
         skrivTillstand()
+        await omvandla(slutmapp)
+        arbetar = false
+        skrivTillstand()
+    }
+
+    private func omvandla(_ mapp: URL) async {
+        let m4a = mapp.appendingPathComponent(Inspelningsmapp.ljud)
+        let mov = mapp.appendingPathComponent(Inspelningsmapp.inspelning)
+        let kalla = FileManager.default.fileExists(atPath: m4a.path) ? m4a : mov
+        let borjan = Date()
+        do {
+            let langd = try await Omvandlare.omvandla(kalla, till: mapp.appendingPathComponent(Inspelningsmapp.ljud16k))
+            Logg.skriv(String(format: "Omvandlad till 16 kHz: %.1f s ljud på %.1f s", langd, Date().timeIntervalSince(borjan)))
+        } catch {
+            Logg.skriv("Omvandlingen till 16 kHz misslyckades: \(error)")
+        }
     }
 
     /// Ompackningen (3.3 punkt 2–3) och omdöpningen. Misslyckas ompackningen ligger inspelning.mov kvar
@@ -275,6 +296,8 @@ final class Apptillstand: ObservableObject {
                                    avbrutna: avbrutna.map(\.path), tyst: tyst)
         if case let .spelarIn(mapp, _) = inspelning {
             t.tillstand = "spelarIn"; t.mapp = mapp.path
+        } else if arbetar {
+            t.tillstand = "arbetar"
         } else if senasteFel != nil {
             t.tillstand = "fel"
         }
