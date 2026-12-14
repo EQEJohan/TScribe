@@ -712,6 +712,7 @@ Reservväg för hand: Nyckelhanterare ▸ Certifikatassistent ▸ Skapa ett cert
 
 - Första gången `codesign` använder nyckeln kan nyckelringen fråga om lov. Välj Tillåt alltid.
 - Kontroll: `security find-identity -p codesigning` ska lista `TScribe Signering`. Att den visas som ej betrodd hindrar inte signering **(att verifiera på Macen)**.
+- *Utfall på Macen, steg 2 (2026-12-14):* skriptet fungerar som det står med macOS egen `/usr/bin/openssl` (LibreSSL 3.3.6); ingen flagga behövde ändras. `security import` frågade inte efter något. Certifikatet listas som `"TScribe Signering" (CSSMERR_TP_NOT_TRUSTED)` under Matching identities och inte under Valid identities, och signering fungerar ändå. Första gången `codesign` använde nyckeln frågade nyckelringen efter inloggningslösenordet (Macens lösenord), och ägaren valde Tillåt alltid; därefter inga fler frågor. Signeringskravet blev `identifier "se.eqe.tscribe" and certificate leaf = H"8e9fe62a…"` och var ordagrant detsamma efter en ombyggnad med en ändrad källrad (10.1 bekräftat för själva kravet; att behörigheten följer med prövas i steg 3).
 - Certifikatet gäller i tio år. Om det skapas om kommer behörighetsfrågan en gång till.
 - Den privata nyckeln finns bara i nyckelringen och ska inte checkas in.
 - **Varje dator har sitt eget certifikat.** Det skapas av samma skript första gången installationskommandot körs på datorn (10.6) och flyttas aldrig mellan datorer. Signeringskravet skiljer sig därför mellan datorerna men är detsamma från bygge till bygge på en och samma dator, och det är det behörigheten hänger på (10.10).
@@ -1607,3 +1608,9 @@ Macen: macOS 26.5 (25F71), arm64, bara kommandoradsverktygen (`/Library/Develope
 - **`Info.plist`** har redan schemat `tscribe` (`CFBundleURLTypes`); appen lyssnar inte på det förrän provläget byggs i steg 3.
 - **`Inspelningsmapp`**: en mapp som både har `inspelning.mov` och `transkript.txt` räknas som avbruten, eftersom 9.1 säger att `inspelning.mov` gör en mapp avbruten. Avbrutna mappar sorteras efter när mappen skapades, alltså när inspelningen startade, eftersom namnet inte längre bär klockslaget när inspelningen har fått ett namn.
 - Efter `bygg.sh` på ägarens Mac: `pgrep -x TScribe` ger en process, och `plutil` visar `LSUIElement` sann och `CFBundleIdentifier` `se.eqe.tscribe`. Byggtiden i release var cirka 45 sekunder första gången.
+
+### Steg 2 (2026-12-14)
+
+- **`skapa-certifikat.sh` vägrar skapa om certifikatet.** Finns `TScribe Signering` redan avslutar skriptet med en rad om det, så att det är ofarligt att köra igen (10.2, 10.6 punkt 8). Nyckelfilerna skrivs i en tillfällig mapp som tas bort även om skriptet avbryts.
+- **`bygg.sh` stannar med ett meddelande om certifikatet saknas,** i stället för att `codesign` ger ett mindre begripligt fel.
+- **`bygg.sh` väntar på att den gamla appen har avslutats** (högst 10 sekunder) innan den nya startas. Första bygget i steg 2 fick annars `_LSOpenURLsWithCompletionHandler() failed with error -600` från `open`, eftersom den gamla processen ännu inte var borta. Samma väntan står redan i 10.9 punkt 6 för `--forsiktigt`.
