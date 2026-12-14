@@ -144,6 +144,14 @@ Att verifiera på Macen i byggsteg 3:
 - Att systemets volym och val av högtalare eller hörlurar inte påverkar det inspelade ljudet. En flik som är tystad i Safari ger däremot tystnad.
 - Vad som händer när Safari avslutas under inspelning: `stream(_:didStopWithError:)` eller tystnad.
 
+*Utfall på Macen, steg 3 (2026-12-14, macOS 26.5):*
+
+- `SCShareableContent.excludingDesktopWindows(_:onScreenWindowsOnly:)` heter så och fungerar med `async`.
+- En bildutgång av typen `.screen` som kastar bilderna lades till från början, så frågan om strömmen klagar utan den prövades inte. Den kostar en bild på 2×2 punkter i sekunden.
+- **Ljudbuffertar kommer även när appen är tyst.** I kedjeprovet startade inspelningen tre sekunder innan spelaren började spela och fortsatte någon sekund efter; filen blev lika lång som hela inspelningstiden (43,9 sekunder för ett klipp på 39) och inga buffertar tappades.
+- Ägarens manuella prov: bara Safaris ljud kom med när en annan app spelade och ägaren pratade, alltså räknas Safaris hjälpprocesser in av systemet (2.1). Hörlurar och systemvolym på noll påverkade inte det inspelade ljudet.
+- Vad som händer när Safari avslutas under inspelning är inte prövat än; det görs i steg 15.
+
 ### 2.5 Tystnadsvakt
 
 Appen räknar ut ljudnivån i varje buffert. Om ingen buffert har haft en nivå över −60 dBFS under 20 sekunder visas en varningsrad i menyn och en notis skickas en gång per inspelning (strängar i avsnitt 7 och 8). Inspelningen fortsätter. Vakten finns för att en tyst inspelning ska märkas efter 20 sekunder och inte efter 30 minuter.
@@ -692,6 +700,8 @@ Ordlistorna går alltså att ändra på två ställen: i stoppdialogen, där det
 
 macOS knyter en behörighet till appens paket-id och dess **signeringskrav** (designated requirement). En app som signeras utan certifikat (ad hoc) får ett krav som bygger på kodens kontrollsumma. Varje ombyggnad ger då en ny kontrollsumma, och systemet ser en ny app och frågar igen. En app som signeras med ett certifikat får ett krav som lyder ungefär `identifier "se.eqe.tscribe" and certificate leaf = H"…"`. Det är detsamma vid varje bygge, så länge paket-id och certifikat är desamma **(att verifiera på Macen i byggsteg 2 och 3)**.
 
+*Utfall på Macen, steg 2 och 3:* kravet var ordagrant detsamma efter ombyggnad (steg 2), och behörigheten följde med: kedjeprovets fall `ombyggd` byggde om appen med en ändrad källrad och spelade sedan in utan att tillståndet blev `behorighetSaknas` (steg 3).
+
 ### 10.2 Certifikatet
 
 Ägarens beslut: ett självsignerat certifikat för kodsignering, med namnet `TScribe Signering`, skapas en gång i ägarens inloggningsnyckelring. Inget Apple-utvecklarkonto behövs. Sessionen kör skriptet, men ägaren måste vara med: nyckelringen kan fråga efter lösenord.
@@ -1152,7 +1162,7 @@ Körs med `swift test`. Testerna skrivs med Swift Testing (`import Testing`). By
 
 **Förutsättningar, gjorda en gång för hand:** ägaren har godkänt inspelningsbehörigheten för TScribe (byggsteg 3), och den svenska modellen är hämtad (byggsteg 7).
 
-**Spelaren.** `TScribeSpelare.app` är en egen liten app (paket-id `se.eqe.tscribe.spelare`) som öppnar ett litet fönster, spelar ljudfilen den får som startargument med `AVAudioPlayer` och avslutar sig när filen är slut. `bygg.sh` bygger och signerar den intill huvudappen. En egen app används i stället för `afplay`, eftersom ScreenCaptureKit väljer bland appar med paket-id, och ett kommandoradsprogram väntas inte finnas med i listan **(att verifiera på Macen)**. Med processtappar (extrasteg A) duger `afplay`.
+**Spelaren.** `TScribeSpelare.app` är en egen liten app (paket-id `se.eqe.tscribe.spelare`) som öppnar ett litet fönster, spelar ljudfilen den får som startargument med `AVAudioPlayer` och avslutar sig när filen är slut. `bygg.sh` bygger och signerar den intill huvudappen. En egen app används i stället för `afplay`, eftersom ScreenCaptureKit väljer bland appar med paket-id, och ett kommandoradsprogram väntas inte finnas med i listan **(att verifiera på Macen)**. *Utfall i steg 3:* spelarappen finns i `SCShareableContent.applications` och dess ljud spelas in; `afplay` prövades inte. Med processtappar (extrasteg A) duger `afplay`.
 
 **Styrning utan klick: provläge med URL-kommandon.** Appen startas med ett startargument som slår på provläget, och tar därefter emot kommandon som URL:er.
 
@@ -1614,3 +1624,16 @@ Macen: macOS 26.5 (25F71), arm64, bara kommandoradsverktygen (`/Library/Develope
 - **`skapa-certifikat.sh` vägrar skapa om certifikatet.** Finns `TScribe Signering` redan avslutar skriptet med en rad om det, så att det är ofarligt att köra igen (10.2, 10.6 punkt 8). Nyckelfilerna skrivs i en tillfällig mapp som tas bort även om skriptet avbryts.
 - **`bygg.sh` stannar med ett meddelande om certifikatet saknas,** i stället för att `codesign` ger ett mindre begripligt fel.
 - **`bygg.sh` väntar på att den gamla appen har avslutats** (högst 10 sekunder) innan den nya startas. Första bygget i steg 2 fick annars `_LSOpenURLsWithCompletionHandler() failed with error -600` från `open`, eftersom den gamla processen ännu inte var borta. Samma väntan står redan i 10.9 punkt 6 för `--forsiktigt`.
+
+### Steg 3 (2026-12-14)
+
+- **Hela paketet byggs i Swift 5-läge** (`swiftLanguageModes: [.v5]`). Swift 6-läget gör kontrollen av samtidighet strikt, och ScreenCaptureKits återanrop, `AVAssetWriter` och SwiftUI hade krävt många markeringar utan att göra appen säkrare: all skrivning till fil sker ändå på `Filskrivare`s egen kö. Verktygsversionen är fortfarande 6.0.
+- **Provtexterna ligger som textfiler** i `Tests/Provtexter/` (`sv-a.txt`, `sv-b.txt`, `en.txt`) och läses av `Provtexter.swift`. Då kan `kedjeprov.sh` använda samma facit utan att tolka Swift-kod. Texterna är skrivna enligt 14.1: vanliga ord, inga siffror, förkortningar eller egennamn. `say -v Alva` gör cirka 39 sekunder av text A.
+- **`TScribeSkrivprov` har två kommandon:** `skriv` för `KraschTest` som designen säger, och `mat`, som läser en ljudfil till slut med `AVAssetReader` och skriver längd och effektivvärde. Kedjeprovet använder `mat` för att kontrollera att `inspelning.mov` går att läsa och inte är tyst.
+- **`Ljudverktyg`** i kärnan läser ett klipp i fångstens format (48 kHz, två kanaler, flyttal) och gör `CMSampleBuffer` av det, och mäter en fil. Både `KraschTest` och `TScribeSkrivprov` använder det.
+- **`Logg`** skriver `tscribe.log` (9.2) redan nu; städningen av loggar äldre än 30 dagar kommer senare.
+- **`Filskrivare.stang()` tar bort filen och kastar `ingetLjud`** om ingen buffert alls kom, så att en tom `inspelning.mov` inte blir en avbruten inspelning som inte går att öppna.
+- **Varningsrutorna för `Safari är inte igång` och `TScribe får inte spela in ljud`** (avsnitt 11) finns redan, med texterna ordagrant, eftersom ägaren behövde dem när behörigheten gavs. Övriga felfall kommer i steg 15.
+- **`kedjeprov.sh`** har i steg 3 fallen `hel` (förenklad: slutar vid stängd fil och kontrollerar att `inspelning.mov` går att läsa, är minst lika lång som klippet och högst tolv sekunder längre, och inte är tyst) och `ombyggd`. Spelaren startas med `--vanta 3`, så att inspelningen hinner börja innan klippet spelas.
+- **`KraschTest` på Macen:** efter `SIGKILL` vid 20 skrivna sekunder gick 15,96 sekunder att läsa, effektivvärde −14 dBFS. Fragmentskrivningen håller alltså, och reservvägen i 3.5 behövs inte.
+- Ägaren rapporterade inte om systemet visar en inspelningssymbol i menyraden; det antecknas när det är känt.
