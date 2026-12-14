@@ -215,8 +215,9 @@ ProcessInfo.processInfo.endActivity(aktivitet)
 ```
 
 - Aktiviteten tas vid start av inspelning och släpps när transkriberingen är klar eller har misslyckats. Den hindrar också App Nap.
-- Skärmen får slockna; det påverkar inte inspelningen.
+- Skärmen får slockna; det påverkar inte inspelningen. *Utfall på Macen, steg 8: fel.* När skärmen slocknar stoppar ScreenCaptureKit strömmen med `SCStreamErrorDomain -3815` ("Failed to find any displays or windows to capture"), en sekund efter att `pmset -g log` visar `Display is turned off`. Ägarens skärm slocknar efter två minuter. Appen håller därför skärmen tänd så länge en inspelning pågår (en andra aktivitet med `.idleDisplaySleepDisabled`); under transkribering utan inspelning får den slockna. Prövat: 201 sekunder inspelning medan datorn var orörd i 5,5 minuter, utan avbrott. Se Avvikelser, steg 8.
 - **Ett stängt lock söver Macen ändå.** Det går inte att hindra från en app. Det står under Känd begränsning (avsnitt 13).
+- Att skärmen **låses** (av ägaren eller av en skärmsläckare med lösenord) väntas stoppa strömmen på samma sätt som när skärmen slocknar **(att verifiera på Macen, steg 15)**.
 - Prövas med `pmset -g assertions`, som ska visa en rad för TScribe under inspelning och ingen efteråt.
 
 ## 5. Omvandling till 16 kHz mono
@@ -359,7 +360,7 @@ Språket väljs i menyn (Svenska eller Engelska) och sparas. Stoppdialogen visar
 
 ### 6.6 Går 30 minuter på 10 minuter?
 
-Det här är uppskattningar, inte mätningar. Byggsteg 9 mäter.
+Det här är uppskattningar, inte mätningar. Byggsteg 9 mäter. *Första siffror från steg 8:* 40 sekunder tal på 11–22 sekunder och 200 sekunder på 40 sekunder, inklusive inläsning av modellen.
 
 - KB-Whisper large har samma uppbyggnad som Whisper large-v3 **(att verifiera på Macen)**, så de två modellerna bör gå lika fort.
 - 30 minuter är 60 fönster om 30 sekunder. Med Metal på en M1 Pro bör ett fönster ta ungefär 4–9 sekunder med strålbredd 5 (kodare 1,5–2,5 sekunder, resten avkodare). Det ger **4–9 minuter**, plus en halv minut för att läsa in modellen.
@@ -1124,7 +1125,7 @@ say -v Samantha -o klipp-en.aiff "<engelsk provtext>"
 - Provtexterna ligger i `Tests/TScribeKarnaTests/Provtexter.swift`: två olika svenska (A och B; A är den som avses där inget annat sägs) och en engelsk, vardera cirka 40 sekunder tal, vanliga ord, inga siffror, inga förkortningar och inga egennamn.
 - Rösternas namn och att de är installerade är **att verifiera på Macen** med `say -v '?'`. Saknas en svensk röst: be ägaren hämta en i Systeminställningar ▸ Hjälpmedel ▸ Talat innehåll.
 - *Utfall på Macen, steg 0:* `Alva` (sv_SE) och `Samantha` (en_US) finns båda. Namnen ovan gäller.
-- Jämförelsen görs av `Textjamforelse`: gemener, skiljetecken bort, blanktecken hopslagna, därefter andelen felaktiga ord (insatta, strukna och utbytta ord delat med antalet ord i facit). Testet godkänns vid högst 0,15. Gränsen är en uppskattning för syntetiskt tal, **att verifiera på Macen**; anteckna det uppmätta värdet och sätt gränsen strax över.
+- Jämförelsen görs av `Textjamforelse`: gemener, skiljetecken bort, blanktecken hopslagna, därefter andelen felaktiga ord (insatta, strukna och utbytta ord delat med antalet ord i facit). Testet godkänns vid högst 0,15. Gränsen är en uppskattning för syntetiskt tal, **att verifiera på Macen**; anteckna det uppmätta värdet och sätt gränsen strax över. *Utfall i steg 8:* text A med Alva gav 0,017 i nivå 1 och 0,000 i kedjeprovet (där ljudet gått genom fångsten och AAC); fem upprepningar av A och B (200 sekunder) gav 0,015. Gränsen är satt till **0,05** i `TranskriberingTest` och i `kedjeprov.sh` (`GRANS`). Engelska mäts när den modellen hämtas i steg 11.
 
 ### 14.2 Nivå 1 – utan fångst
 
@@ -1673,3 +1674,16 @@ Macen: macOS 26.5 (25F71), arm64, bara kommandoradsverktygen (`/Library/Develope
 - **`kedjeprov.sh modell`** körs bara med sitt namn, eftersom det hämtar 3 GB första gången. Det hämtar den svenska modellen och kontrollerar storleken mot serverns, avbryter en hämtning av den engelska efter tio sekunder (ingen färdig fil skapas, den svenska rörs inte, ingen `.del` blir kvar) och prövar återupptagningen.
 - **Felnotisen `Språkmodellen kunde inte hämtas`** (avsnitt 11) kommer med notiserna i steg 10; tills dess loggas felet och provläget får koden `modellhamtningMisslyckades`. Varningsrutan för för lite utrymme finns redan, med texten ordagrant.
 - **Det manuella provet** (förloppet i menyn ökar) gjordes inte, eftersom den svenska modellen hämtades av kedjeprovet innan ägaren hann titta. Det går att se när den engelska modellen hämtas i steg 11.
+
+### Steg 8 (2026-12-14)
+
+- **Skärmen hålls tänd under inspelning.** Avsnitt 4 sa att skärmen får slockna, men ScreenCaptureKit stoppar strömmen när den gör det (utfall i avsnitt 4). Det upptäcktes när ett kedjeprov avbröts efter 30 sekunder, mitt i en inspelning, i samma sekund som skärmen slocknade. Ändringen är den minsta som håller: `Vakenhet` tar en andra aktivitet, `.idleDisplaySleepDisabled`, från start till stopp av inspelningen. Ett lock som stängs eller en skärm som låses stoppar inspelningen ändå; det första är en känd begränsning sedan förut, det andra prövas i steg 15. Reservvägen, om ägaren hellre vill att skärmen ska få slockna, är processtapparna i extrasteg A, som inte beror på skärmen. `kedjeprov.sh vaken` kontrollerar nu båda raderna i `pmset -g assertions`.
+- **Jobbet körs direkt efter stoppet,** tills kön finns (steg 14): modellen hämtas om den saknas, ljudet omvandlas, whisper-cli körs. Tillståndet är `arbetar` under tiden. Ett jobb behåller det språk som gällde när stoppet bekräftades.
+- **Menyns ködel** visar `Förbereder <namn>…` under omvandlingen och `Transkriberar <namn> – N %` under whisper (7.2), med namnet utan datum; före den första förloppsraden står raden utan procent. whisper-cli 1.9.6 skriver förloppet sällan för korta inspelningar (för 40 sekunder bara 75 och 100 %).
+- **Vakenheten släpps när transkriberingen är klar** eller har misslyckats (avsnitt 4).
+- **Avsluta under inspelning** stänger filen och packar om den men transkriberar inte (7.4). En whisper-process som körs när appen avslutas avbryts, och dess halvfärdiga utfiler tas bort.
+- **Varningsrutan `whisper-cli är inte installerat.`** finns redan, med texten ordagrant. Notiserna vid lyckad och misslyckad transkribering kommer i steg 10; tills dess loggas utfallet, och provläget får koderna `whisperMisslyckades`, `whisperSaknas` och `omvandlingMisslyckades`.
+- **`senastKlar`** i tillståndsfilen sätts redan nu när ett transkript blir klart.
+- **`TScribeSkrivprov jamfor`** räknar andelen felaktiga ord åt kedjeprovet med samma `Textjamforelse` som testerna.
+- **`kedjeprov.sh`**: `hel` går nu hela vägen och jämför texten med facit; nya fall `bara-appen` (afplay spelar det engelska klippet samtidigt; orden shopkeepers, baker, children, neighbours och river får inte finnas i transkriptet) och `avbryt`. Spelaren startas nu med en väntan tills dess process finns, eftersom ScreenCaptureKit annars ibland inte hittade den direkt efter en ombyggnad.
+- **Ägarens prov** med fem minuter riktigt svenskt tal: texten är begriplig och tiderna i srt-filen stämmer.

@@ -29,7 +29,18 @@ struct Meny: View {
             }
         }
 
-        // Ködelen: i steg 7 bara modellhämtningen.
+        // Ködelen (7.2). Kön med flera jobb kommer i steg 14.
+        if let j = tillstand.jobb {
+            switch j.steg {
+            case .hamtarModell: EmptyView()   // visas av hämtningsraden nedan
+            case .forbereder: Text("Förbereder \(j.namn)…")
+            case let .transkriberar(procent):
+                Text(procent.map { "Transkriberar \(j.namn) – \($0) %" } ?? "Transkriberar \(j.namn)")
+            }
+            if case .hamtarModell = j.steg {} else {
+                Button("Avbryt transkriberingen") { tillstand.avbrytJobb() }
+            }
+        }
         if let h = tillstand.hamtning {
             Text("Hämtar språkmodellen – \(Gigabyte.text(h.mottaget)) av \(h.totalt > 0 ? Gigabyte.text(h.totalt) : h.modell.storlekText.replacingOccurrences(of: " GB", with: "")) GB")
             Button("Avbryt hämtningen") { tillstand.avbrytHamtning() }

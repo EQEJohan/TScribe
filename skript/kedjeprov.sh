@@ -4,7 +4,7 @@
 #
 #   skript/kedjeprov.sh [fall …]     utan fall körs alla som hör till grundprovet
 #
-# Fall hittills: hel (förenklad: slutar vid ljud.m4a och ljud-16k.wav), namn (namnen på mapparna och avsluta under
+# Fall hittills: hel (utan ordlista, som kommer i steg 11), bara-appen, avbryt, namn (namnen på mapparna och avsluta under
 # inspelning), ombyggd, vaken och dodad (första halvan: filen efter pkill -9, och att den hittas som
 # avbruten vid nästa start).
 # Förutsättning: ägaren har godkänt inspelningsbehörigheten för TScribe.
@@ -12,6 +12,8 @@ set -uo pipefail
 cd "$(dirname "$0")/.."
 KOD="$(pwd)"
 APP=/Applications/TScribe.app
+# Högsta andel felaktiga ord mot facit (14.1); satt strax över det uppmätta värdet, se Avvikelser steg 8.
+GRANS=0.05
 SPELARE=/Applications/TScribeSpelare.app
 SPELARE_ID=se.eqe.tscribe.spelare
 
@@ -42,6 +44,14 @@ vanta_pa() {
   return 1
 }
 
+# Startar spelaren och väntar tills dess process finns och har hunnit visa sitt fönster, så att
+# ScreenCaptureKit hittar den. Efter en ombyggnad tar första starten av den nya spelaren längre tid.
+starta_spelare() {
+  open -n "$SPELARE" --args "$@"
+  for _ in $(seq 1 20); do pgrep -x TScribeSpelare >/dev/null && break; sleep 0.5; done
+  sleep 1
+}
+
 starta_app() {
   local rot="$1"
   pkill -x TScribe 2>/dev/null
@@ -70,28 +80,31 @@ fall_hel() {
   klipp="$(skapa_klipp "$rot" sv-a Alva)"
   klipplangd="$(langd "$klipp")"
   if ! starta_app "$rot"; then underkant "$namn" "appen nådde inte redo i provläge"; return; fi
-  open -n "$SPELARE" --args "$klipp" --vanta 3
-  sleep 1
+  starta_spelare "$klipp" --vanta 3
   open "tscribe://spela-in?paket=$SPELARE_ID"
   if ! vanta_pa "$rot" spelarIn 15; then
     underkant "$namn" "inspelningen startade inte (fel: $(falt "$rot" fel))"; pkill -x TScribeSpelare; avsluta_app; return
   fi
   [ -n "${UNDER_INSPELNING:-}" ] && "$UNDER_INSPELNING" "$rot"
+  [ -n "${STORNING:-}" ] && "$STORNING" "$rot"
   # Vänta tills spelaren är klar (klippet + väntan + marginal).
   for _ in $(seq 1 $((klipplangd + 20))); do pgrep -x TScribeSpelare >/dev/null || break; sleep 1; done
   sleep 1
   open "tscribe://stoppa?namn=Kedjeprov"
-  if ! vanta_pa "$rot" redo 30; then underkant "$namn" "stoppet nådde inte redo"; avsluta_app; return; fi
+  sleep 1
+  if ! vanta_pa "$rot" redo 600; then underkant "$namn" "stoppet nådde inte redo"; avsluta_app; return; fi
+  if [ -n "$(falt "$rot" fel)" ]; then underkant "$namn" "felet $(falt "$rot" fel)"; avsluta_app; return; fi
   [ -n "${EFTER_STOPP:-}" ] && "$EFTER_STOPP" "$rot"
   avsluta_app
 
   mapp="$rot/Transkriberingar/$(date +%Y-%m-%d)_Kedjeprov"
   if [ ! -d "$mapp" ]; then underkant "$namn" "mappen heter inte <datum>_Kedjeprov: $(ls "$rot/Transkriberingar")"; return; fi
   if [ -e "$mapp/inspelning.mov" ]; then underkant "$namn" "inspelning.mov finns kvar"; return; fi
-  # Steg 6: ljud-16k.wav ligger kvar tills transkriberingen finns (steg 8). Omvandlingen görs efter redo.
-  for _ in $(seq 1 20); do [ -f "$mapp/ljud-16k.wav" ] && break; sleep 0.5; done
-  if [ "$(ls "$mapp" | tr '\n' ' ')" != "ljud-16k.wav ljud.m4a " ]; then underkant "$namn" "mappen innehåller inte ljud.m4a och ljud-16k.wav: $(ls "$mapp" | tr '\n' ' ')"; return; fi
-  if ! afinfo "$mapp/ljud-16k.wav" | grep -qE '1 ch, +16000 Hz, Int16'; then underkant "$namn" "ljud-16k.wav har fel format: $(afinfo "$mapp/ljud-16k.wav" | grep 'Data format')"; return; fi
+  if [ "$(ls "$mapp" | tr '\n' ' ')" != "ljud.m4a transkript.srt transkript.txt " ]; then underkant "$namn" "mappen innehåller inte ljud.m4a, transkript.txt och transkript.srt och inget annat: $(ls "$mapp" | tr '\n' ' ')"; return; fi
+  andel="$(verktyg jamfor "$KOD/Tests/Provtexter/sv-a.txt" "$mapp/transkript.txt" | awk '/^ANDEL/ { print $2 }')"
+  echo "  $namn: andel felaktiga ord $andel"
+  if ! awk -v a="$andel" -v g="$GRANS" 'BEGIN { exit !(a != "" && a <= g) }'; then underkant "$namn" "andelen felaktiga ord $andel är över $GRANS"; return; fi
+  if [ -n "${KONTROLL_TEXT:-}" ] && ! "$KONTROLL_TEXT" "$mapp/transkript.txt"; then underkant "$namn" "texten klarade inte fallets kontroll"; return; fi
   m="$(verktyg mat "$mapp/ljud.m4a")"
   l="$(echo "$m" | awk '/^LANGD/ { print $2 }')"
   db="$(echo "$m" | awk '/^LANGD/ { print $6 }')"
@@ -124,8 +137,7 @@ fall_ombyggd() {
 # Kort inspelning av spelaren: spela_in_kort <rot> <klipp> <stoppkommando>. Ger 1 om något inte nåddes.
 spela_in_kort() {
   local rot="$1" klipp="$2" stopp="$3"
-  open -n "$SPELARE" --args "$klipp"
-  sleep 1
+  starta_spelare "$klipp"
   open "tscribe://spela-in?paket=$SPELARE_ID"
   vanta_pa "$rot" spelarIn 15 || { pkill -x TScribeSpelare; return 1; }
   sleep 6
@@ -160,6 +172,42 @@ fall_namn() {
     underkant namn "avsluta under inspelning lämnade ingen ljud.m4a: $(ls "$t/$mapp" 2>/dev/null | tr '\n' ' ')"; return
   fi
   godkant namn
+  rm -rf "$rot"
+}
+
+# Bara den inspelade appen kommer med: samtidigt spelar afplay det engelska klippet (14.3).
+BARA_ORD=(shopkeepers baker children neighbours river)
+storning_afplay() { afplay "$(skapa_klipp "$1" en Samantha)" & }
+inga_engelska_ord() {
+  local ord
+  for ord in "${BARA_ORD[@]}"; do
+    if grep -qi "$ord" "$1"; then echo "  bara-appen: ordet $ord från det engelska klippet finns i transkriptet"; return 1; fi
+  done
+}
+fall_bara_appen() {
+  local fore=$UNDERKANDA
+  STORNING=storning_afplay KONTROLL_TEXT=inga_engelska_ord fall_hel "bara-appen (hel)"
+  pkill -x afplay 2>/dev/null
+  if [ $UNDERKANDA -eq $fore ]; then godkant bara-appen; else underkant bara-appen "se raden ovan"; fi
+}
+
+# avbryt mitt i en transkribering lämnar ljud.m4a men inga transkriptfiler (steg 8).
+fall_avbryt() {
+  local rot klipp mapp
+  rot="$(mktemp -d /tmp/tscribe-prov.XXXXXX)"
+  klipp="$(skapa_klipp "$rot" sv-a Alva)"
+  if ! starta_app "$rot"; then underkant avbryt "appen nådde inte redo i provläge"; return; fi
+  spela_in_kort "$rot" "$klipp" "tscribe://stoppa?namn=Avbryt" || { underkant avbryt "inspelningen startade inte"; avsluta_app; return; }
+  for _ in $(seq 1 60); do pgrep -x whisper-cli >/dev/null && break; sleep 0.5; done
+  if ! pgrep -x whisper-cli >/dev/null; then underkant avbryt "whisper-cli startade aldrig"; avsluta_app; return; fi
+  open "tscribe://avbryt"
+  if ! vanta_pa "$rot" redo 30; then underkant avbryt "avbrottet nådde inte redo"; avsluta_app; return; fi
+  sleep 1
+  if pgrep -x whisper-cli >/dev/null; then underkant avbryt "whisper-cli kör fortfarande"; avsluta_app; return; fi
+  avsluta_app
+  mapp="$rot/Transkriberingar/$(date +%Y-%m-%d)_Avbryt"
+  if [ "$(ls "$mapp" | tr '\n' ' ')" != "ljud.m4a " ]; then underkant avbryt "mappen innehåller inte bara ljud.m4a: $(ls "$mapp" | tr '\n' ' ')"; return; fi
+  godkant avbryt
   rm -rf "$rot"
 }
 
@@ -201,7 +249,13 @@ fall_modell() {
 
 # pmset -g assertions: en rad för TScribe under inspelning och ingen efteråt (avsnitt 4).
 VAKEN_UNDER=""; VAKEN_EFTER=""
-vaken_under() { sleep 2; pmset -g assertions | grep -c 'TScribe spelar in' >/dev/null && VAKEN_UNDER=ja || VAKEN_UNDER=nej; }
+vaken_under() {
+  sleep 2
+  local a; a="$(pmset -g assertions)"
+  if echo "$a" | grep -q 'PreventUserIdleSystemSleep named: "TScribe spelar in"' \
+     && echo "$a" | grep -q 'PreventUserIdleDisplaySleep named: "TScribe spelar in'; then
+    VAKEN_UNDER=ja; else VAKEN_UNDER=nej; fi
+}
 vaken_efter() { sleep 1; pmset -g assertions | grep -c 'TScribe spelar in' >/dev/null && VAKEN_EFTER=ja || VAKEN_EFTER=nej; }
 fall_vaken() {
   local fore=$UNDERKANDA
@@ -218,8 +272,7 @@ fall_dodad() {
   rot="$(mktemp -d /tmp/tscribe-prov.XXXXXX)"
   klipp="$(skapa_klipp "$rot" sv-a Alva)"
   if ! starta_app "$rot"; then underkant dodad "appen nådde inte redo i provläge"; return; fi
-  open -n "$SPELARE" --args "$klipp"
-  sleep 1
+  starta_spelare "$klipp"
   open "tscribe://spela-in?paket=$SPELARE_ID"
   if ! vanta_pa "$rot" spelarIn 15; then underkant dodad "inspelningen startade inte (fel: $(falt "$rot" fel))"; pkill -x TScribeSpelare; avsluta_app; return; fi
   mapp="$(falt "$rot" mapp)"
@@ -243,12 +296,14 @@ fall_dodad() {
 }
 
 FALL=("$@")
-[ ${#FALL[@]} -eq 0 ] && FALL=(hel namn ombyggd vaken dodad)
+[ ${#FALL[@]} -eq 0 ] && FALL=(hel bara-appen avbryt namn ombyggd vaken dodad)
 for f in "${FALL[@]}"; do
   case "$f" in
     hel) fall_hel ;;
     ombyggd) fall_ombyggd ;;
     namn) fall_namn ;;
+    bara-appen) fall_bara_appen ;;
+    avbryt) fall_avbryt ;;
     vaken) fall_vaken ;;
     modell) fall_modell ;;
     dodad) fall_dodad ;;

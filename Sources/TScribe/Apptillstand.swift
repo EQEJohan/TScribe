@@ -17,8 +17,6 @@ final class Apptillstand: ObservableObject {
     @Published private(set) var senasteFel: String?
     /// Tystnadsvakten har slagit till och ljudet har inte kommit tillbaka (2.5).
     @Published private(set) var tyst = false
-    /// Något bearbetas efter stopp (omvandling; senare kön i 7.2).
-    @Published private(set) var arbetar = false
 
     /// En modellhämtning som pågår (6.2).
     struct Hamtning: Equatable {
@@ -113,6 +111,7 @@ final class Apptillstand: ObservableObject {
         self.skrivare = skrivare
         tyst = false
         vakenhet.borja()
+        vakenhet.hallSkarmenTand(true)
         inspelning = .spelarIn(mapp: mapp, start: start)
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.tick &+= 1 }
@@ -124,7 +123,7 @@ final class Apptillstand: ObservableObject {
     /// Stoppar och stänger filen. I steg 3 inget mer; ompackningen kommer i steg 5.
     /// Stoppar: stänger filen, packar om den till ljud.m4a (3.3) och döper om mappen efter namnet (9.1).
     /// Bolag, ordlista och språk tas emot men används först i steg 11.
-    func stoppa(_ val: Stoppval = Stoppval()) async {
+    func stoppa(_ val: Stoppval = Stoppval(), transkribera skaTranskriberas: Bool = true) async {
         guard case let .spelarIn(mapp, start) = inspelning else { return }
         stoppdialog?.stang()
         stoppdialog = nil
@@ -133,25 +132,129 @@ final class Apptillstand: ObservableObject {
         await stangFil(mapp)
         let slutmapp = await efterStopp(mapp: mapp, start: start, namn: val.namn)
         inspelning = .vilar
-        // Omvandlingen till 16 kHz (avsnitt 5). Görs här tills kön finns (steg 14); ljud-16k.wav
-        // ligger kvar i mappen tills transkriberingen finns (steg 8). Tillståndet är "arbetar" under tiden.
-        arbetar = true
-        skrivTillstand()
-        await omvandla(slutmapp)
-        arbetar = false
-        skrivTillstand()
+        guard skaTranskriberas else { vakenhet.slappa(); skrivTillstand(); return }
+        // Jobbet: modellen om den saknas, omvandlingen, whisper-cli (7.2). Görs här tills kön finns (steg 14).
+        // Ett jobb behåller det språk som gällde när stoppet bekräftades.
+        await transkribera(mapp: slutmapp, sprak: val.sprak)
     }
 
-    private func omvandla(_ mapp: URL) async {
+    // MARK: Jobbet (7.2, avsnitt 5 och 6)
+
+    /// Det jobb som körs, för menyns ködel och tillståndsfilen.
+    struct Jobb: Equatable {
+        enum Steg: Equatable { case hamtarModell, forbereder, transkriberar(procent: Int?) }
+        let mapp: URL
+        var steg: Steg
+        /// Mappens namn utan datum (7.2).
+        var namn: String {
+            let n = mapp.lastPathComponent
+            return n.count > 11 && n.dropFirst(10).first == "_" ? String(n.dropFirst(11)) : n
+        }
+    }
+    @Published private(set) var jobb: Jobb?
+    private var transkriberare: Transkriberare?
+    private var jobbAvbrutet = false
+
+    private func transkribera(mapp: URL, sprak: String) async {
+        jobbAvbrutet = false
+        senasteFel = nil
+        let modell = Modell.forSprak(sprak)
+        defer {
+            jobb = nil
+            transkriberare = nil
+            vakenhet.slappa()   // Macen hålls vaken tills transkriberingen är klar eller har misslyckats (avsnitt 4).
+            skrivTillstand()
+        }
+        // Saknas modellen hämtas den nu; inspelningen ligger redan säkert på disk (6.2).
+        if !modell.finns() {
+            jobb = Jobb(mapp: mapp, steg: .hamtarModell)
+            skrivTillstand()
+            await hamtaModell(sprak: sprak)
+            guard modell.finns(), !jobbAvbrutet else {
+                Logg.skriv("Transkriberingen av \(mapp.lastPathComponent) gjordes inte: modellen saknas")
+                return
+            }
+        }
+        jobb = Jobb(mapp: mapp, steg: .forbereder)
+        skrivTillstand()
+
         let m4a = mapp.appendingPathComponent(Inspelningsmapp.ljud)
         let mov = mapp.appendingPathComponent(Inspelningsmapp.inspelning)
+        let wav = mapp.appendingPathComponent(Inspelningsmapp.ljud16k)
         let kalla = FileManager.default.fileExists(atPath: m4a.path) ? m4a : mov
-        let borjan = Date()
+        var borjan = Date()
         do {
-            let langd = try await Omvandlare.omvandla(kalla, till: mapp.appendingPathComponent(Inspelningsmapp.ljud16k))
+            let langd = try await Omvandlare.omvandla(kalla, till: wav)
             Logg.skriv(String(format: "Omvandlad till 16 kHz: %.1f s ljud på %.1f s", langd, Date().timeIntervalSince(borjan)))
         } catch {
             Logg.skriv("Omvandlingen till 16 kHz misslyckades: \(error)")
+            senasteFel = "omvandlingMisslyckades"
+            return
+        }
+        if jobbAvbrutet { try? FileManager.default.removeItem(at: wav); return }
+
+        guard let program = WhisperAnrop.hittaProgram() else {
+            try? FileManager.default.removeItem(at: wav)
+            Logg.skriv("whisper-cli saknas")
+            senasteFel = "whisperSaknas"
+            if provlage == nil { visaWhisperSaknas() }
+            return
+        }
+        let anrop = WhisperAnrop(program: program, modell: modell.fil(), ljud: wav, sprak: sprak,
+                                 utfil: mapp.appendingPathComponent("transkript"))
+        let logg = Logg.mapp.appendingPathComponent(Transkriberare.loggnamn())
+        let t = Transkriberare(anrop: anrop, logg: logg) { [weak self] procent in
+            Task { @MainActor in self?.forloppTranskribering(procent) }
+        }
+        transkriberare = t
+        jobb = Jobb(mapp: mapp, steg: .transkriberar(procent: nil))
+        skrivTillstand()
+        borjan = Date()
+        do {
+            try await t.kor()
+            try? FileManager.default.removeItem(at: wav)
+            let txt = mapp.appendingPathComponent(Inspelningsmapp.transkriptText)
+            senastKlar = txt
+            Logg.skriv(String(format: "Transkriberat %@ på %.1f s", mapp.lastPathComponent, Date().timeIntervalSince(borjan)))
+            // Notisen och Senaste transkript kommer i steg 10.
+        } catch Transkriberare.Fel.avbruten {
+            try? FileManager.default.removeItem(at: wav)
+            Logg.skriv("Transkriberingen av \(mapp.lastPathComponent) avbröts; ljudet behålls")
+        } catch {
+            // Ljudet och loggen behålls, ljud-16k.wav tas bort (avsnitt 11). Notisen kommer i steg 10.
+            try? FileManager.default.removeItem(at: wav)
+            Logg.skriv("whisper-cli misslyckades för \(mapp.lastPathComponent): \(error); logg \(logg.path)")
+            senasteFel = "whisperMisslyckades"
+        }
+    }
+
+    private func forloppTranskribering(_ procent: Int) {
+        guard var j = jobb, case .transkriberar = j.steg else { return }
+        j.steg = .transkriberar(procent: procent)
+        jobb = j
+    }
+
+    /// Avbryter det jobb som körs (7.2). Ljudet behålls, och inspelningen hamnar bland de avbrutna.
+    func avbrytJobb() {
+        guard let jobb else { return }
+        jobbAvbrutet = true
+        if case .hamtarModell = jobb.steg { avbrytHamtning() }
+        transkriberare?.avbryt()
+    }
+
+    @Published private(set) var senastKlar: URL?
+
+    private func visaWhisperSaknas() {
+        let ruta = NSAlert()
+        ruta.alertStyle = .warning
+        ruta.messageText = "whisper-cli är inte installerat."
+        ruta.informativeText = "Öppna Terminal och kör: brew install whisper-cpp. Ljudet är sparat; välj sedan Transkribera avbruten inspelning."
+        ruta.addButton(withTitle: "Kopiera kommandot")
+        ruta.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        if ruta.runModal() == .alertFirstButtonReturn {
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString("brew install whisper-cpp", forType: .string)
         }
     }
 
@@ -268,15 +371,16 @@ final class Apptillstand: ObservableObject {
         await stangFil(mapp)
         _ = await efterStopp(mapp: mapp, start: start, namn: nil)
         inspelning = .vilar
+        vakenhet.slappa()
         skrivTillstand()
     }
 
     private func stangFil(_ mapp: URL) async {
+        vakenhet.hallSkarmenTand(false)
         timer?.invalidate()
         timer = nil
         tyst = false
         // Släpps när transkriberingen är klar, när den finns (steg 8); tills dess vid stopp (avsnitt 4).
-        defer { vakenhet.slappa() }
         guard let skrivare else { return }
         self.skrivare = nil
         do {
@@ -356,7 +460,7 @@ final class Apptillstand: ObservableObject {
         case "hamta-modell":
             Task { await hamtaModell(sprak: k.parametrar["sprak"] ?? Installningar.sprak) }
         case "avbryt":
-            avbrytHamtning()
+            if jobb != nil { avbrytJobb() } else { avbrytHamtning() }
         case "avsluta":
             NSApp.terminate(nil)
         default:
@@ -366,11 +470,11 @@ final class Apptillstand: ObservableObject {
 
     private func skrivTillstand() {
         guard let provlage else { return }
-        var t = Provlage.Tillstand(tillstand: "redo", mapp: nil, fel: senasteFel, senastKlar: nil,
+        var t = Provlage.Tillstand(tillstand: "redo", mapp: nil, fel: senasteFel, senastKlar: senastKlar?.path,
                                    avbrutna: avbrutna.map(\.path), tyst: tyst)
         if case let .spelarIn(mapp, _) = inspelning {
             t.tillstand = "spelarIn"; t.mapp = mapp.path
-        } else if arbetar || hamtning != nil {
+        } else if hamtning != nil || jobb != nil {
             t.tillstand = "arbetar"
         } else if senasteFel != nil {
             t.tillstand = "fel"
@@ -379,8 +483,9 @@ final class Apptillstand: ObservableObject {
     }
 
     /// Kallas när appen avslutas: stänger filen ordentligt (7.4).
+    /// Vid Avsluta under inspelning stängs filen ordentligt, men inget transkriberas nu (7.4).
     func avslutas() async {
-        if case .spelarIn = inspelning { await stoppa() }
+        if case .spelarIn = inspelning { await stoppa(transkribera: false) }
     }
 }
 

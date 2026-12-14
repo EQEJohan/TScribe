@@ -6,6 +6,8 @@ import TScribeKarna
 //   TScribeSkrivprov skriv <klipp.aiff> <mapp>
 //       Matar Filskrivare med klippet i en slinga, i verklig takt. Skriver "SKRIVET 20" på stdout
 //       när 20 sekunder är skrivna, och fortsätter tills processen dödas (högst 120 sekunder).
+//   TScribeSkrivprov jamfor <facit.txt> <transkript.txt>
+//       Skriver "ANDEL <andel felaktiga ord>" (14.1).
 //   TScribeSkrivprov mat <ljudfil>
 //       Skriver "LANGD <s> LAST <s> DB <dBFS>" eller "FEL <text>" med avslutskod 1.
 
@@ -41,6 +43,12 @@ switch (a.count, a.count > 1 ? a[1] : "") {
 case (4, "skriv"):
     do { try skriv(klipp: URL(fileURLWithPath: a[2]), mapp: URL(fileURLWithPath: a[3])) }
     catch { print("FEL \(error)"); exit(1) }
+case (4, "jamfor"):
+    do {
+        let facit = try String(contentsOfFile: a[2], encoding: .utf8)
+        let text = try String(contentsOfFile: a[3], encoding: .utf8)
+        print(String(format: "ANDEL %.3f", Textjamforelse.felandel(facit: facit, text: text)))
+    } catch { print("FEL \(error)"); exit(1) }
 case (3, "mat"):
     let sem = DispatchSemaphore(value: 0)
     nonisolated(unsafe) var kod: Int32 = 0

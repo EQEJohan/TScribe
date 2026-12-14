@@ -22,6 +22,11 @@ final class Appdelegat: NSObject, NSApplicationDelegate {
     let tillstand = Apptillstand(provlage: Provlage.franArgument())
     private var avslutAvklarat = false
 
+    /// Den whisper-process som körs avslutas, och dess halvfärdiga utfiler tas bort (7.4).
+    func applicationWillTerminate(_ notification: Notification) {
+        tillstand.avbrytJobb()
+    }
+
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls { tillstand.hantera(url) }
     }
@@ -55,7 +60,7 @@ struct Etikett: View {
     var body: some View {
         if case .spelarIn = tillstand.inspelning {
             Image(nsImage: Ikon.spelarIn)
-        } else if tillstand.hamtning != nil || tillstand.arbetar {
+        } else if tillstand.hamtning != nil || tillstand.jobb != nil {
             Image(systemName: "hourglass")
         } else {
             Image(nsImage: Ikon.vilar)

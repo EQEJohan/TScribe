@@ -1,0 +1,58 @@
+import Foundation
+import Testing
+@testable import TScribeKarna
+
+@Suite struct WhisperAnropTest {
+    let anrop = WhisperAnrop(program: URL(fileURLWithPath: "/opt/homebrew/bin/whisper-cli"),
+                             modell: URL(fileURLWithPath: "/m/kb-whisper-large.bin"),
+                             ljud: URL(fileURLWithPath: "/a b/ljud-16k.wav"),
+                             sprak: "sv", utfil: URL(fileURLWithPath: "/a b/transkript"))
+
+    @Test func svenskaUtanOrdlista() {
+        #expect(anrop.argument == ["-m", "/m/kb-whisper-large.bin", "-f", "/a b/ljud-16k.wav", "-l", "sv",
+                                   "-t", "6", "-bs", "5", "-bo", "5", "-otxt", "-osrt",
+                                   "-of", "/a b/transkript", "-pp"])
+        #expect(anrop.textfil.path == "/a b/transkript.txt")
+        #expect(anrop.srtfil.path == "/a b/transkript.srt")
+    }
+
+    @Test func engelskaMedOrdlista() {
+        var a = anrop
+        a.sprak = "en"
+        a.modell = URL(fileURLWithPath: "/m/whisper-large-v3.bin")
+        a.prompt = "Namn och termer: Anna \"Lindqvist\", EBITA."
+        #expect(a.argument.suffix(3) == ["--prompt", "Namn och termer: Anna \"Lindqvist\", EBITA.", "--carry-initial-prompt"])
+        #expect(a.argument[5] == "en")
+        a.bararPrompt = false
+        #expect(a.argument.last == "Namn och termer: Anna \"Lindqvist\", EBITA.")
+        a.prompt = ""
+        #expect(!a.argument.contains("--prompt"))
+    }
+
+    @Test func forloppsrader() {
+        #expect(WhisperAnrop.forlopp("whisper_print_progress_callback: progress =  42%") == 42)
+        #expect(WhisperAnrop.forlopp("progress = 100%") == 100)
+        #expect(WhisperAnrop.forlopp("progress =   5%") == 5)
+        #expect(WhisperAnrop.forlopp("whisper_init_from_file: loading model") == nil)
+        #expect(WhisperAnrop.forlopp("progress = mycket%") == nil)
+        #expect(WhisperAnrop.forlopp("progress = 140%") == nil)
+    }
+
+    @Test func sokordning() {
+        let d = UserDefaults(suiteName: "tscribe-test-\(UUID().uuidString)")!
+        #expect(WhisperAnrop.hittaProgram(installningar: d, finns: { $0 == "/usr/local/bin/whisper-cli" })?.path == "/usr/local/bin/whisper-cli")
+        #expect(WhisperAnrop.hittaProgram(installningar: d, finns: { _ in true })?.path == "/opt/homebrew/bin/whisper-cli")
+        d.set("/x/reserv", forKey: "whisperReserv")
+        #expect(WhisperAnrop.hittaProgram(installningar: d, finns: { _ in true })?.path == "/x/reserv")
+        d.set("/x/egen", forKey: "whisperSokvag")
+        #expect(WhisperAnrop.hittaProgram(installningar: d, finns: { _ in true })?.path == "/x/egen")
+        #expect(WhisperAnrop.hittaProgram(installningar: d, finns: { _ in false }) == nil)
+    }
+
+    @Test func textjamforelse() {
+        #expect(Textjamforelse.ord("Hej, Världen!  Det är   bra.") == ["hej", "världen", "det", "är", "bra"])
+        #expect(Textjamforelse.felandel(facit: "ett två tre fyra", text: "Ett, två tre fyra.") == 0)
+        #expect(Textjamforelse.felandel(facit: "ett två tre fyra", text: "ett tre fyra fem") == 0.5)
+        #expect(Textjamforelse.felandel(facit: "ett två", text: "") == 1)
+    }
+}
