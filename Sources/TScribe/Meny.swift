@@ -1,25 +1,38 @@
 import AppKit
 import SwiftUI
 
-/// Menyn i viloläge (7.2). I steg 1 gör bara Avsluta TScribe något.
+/// Menyn (7.2). I steg 3: Spela in startar, en tillfällig rad Stoppa stänger filen. Avsluta fungerar.
 /// Menystilen bygger om innehållet varje gång menyn öppnas.
 struct Meny: View {
-    private let appnamn = "Safari"   // Hämtas från den valda appen i steg 12.
+    @ObservedObject var tillstand: Apptillstand
 
     var body: some View {
         // Inspelningsdelen
-        Button("Spela in från \(appnamn)") {}
+        switch tillstand.inspelning {
+        case .vilar:
+            Button("Spela in från \(Appnamn.namn(Installningar.fangstPaketID))") {
+                Task { await tillstand.spelaIn(paketID: Installningar.fangstPaketID) }
+            }
+        case .startar, .stoppar:
+            Button("Spela in från \(Appnamn.namn(Installningar.fangstPaketID))") {}
+                .disabled(true)
+        case .spelarIn:
+            // Tillfällig rad i steg 3; ersätts av rubrikraden och Stoppa och transkribera… i steg 4 och 5.
+            Button("Stoppa") {
+                Task { await tillstand.stoppa() }
+            }
+        }
 
         // Den fasta delen
         Button("Senaste transkript") {}
             .disabled(true)
-        if !Platser.modellFinns(sprak: sprak) {
-            Button("Hämta språkmodellen för \(sprak == "en" ? "engelska (2,9 GB)" : "svenska (3,1 GB)")") {}
+        if !Platser.modellFinns(sprak: Installningar.sprak) {
+            Button("Hämta språkmodellen för \(Installningar.sprak == "en" ? "engelska (2,9 GB)" : "svenska (3,1 GB)")") {}
         }
         Divider()
         Menu("Språk") {
-            Toggle("Svenska", isOn: .constant(sprak != "en"))
-            Toggle("Engelska", isOn: .constant(sprak == "en"))
+            Toggle("Svenska", isOn: .constant(Installningar.sprak != "en"))
+            Toggle("Engelska", isOn: .constant(Installningar.sprak == "en"))
         }
         Button("Inställningar…") {}
         Divider()
@@ -27,10 +40,6 @@ struct Meny: View {
             NSApplication.shared.terminate(nil)
         }
         .keyboardShortcut("q")
-    }
-
-    private var sprak: String {
-        UserDefaults.standard.string(forKey: "sprak") ?? "sv"
     }
 }
 

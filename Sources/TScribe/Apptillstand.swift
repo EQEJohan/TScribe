@@ -1,0 +1,212 @@
+import AppKit
+import CoreGraphics
+import CoreMedia
+import TScribeKarna
+
+/// Appens tillstånd. I steg 3: inspelningen (vilar eller spelar in). Kön kommer i steg 14 (7.2).
+@MainActor
+final class Apptillstand: ObservableObject {
+    enum Inspelning: Equatable {
+        case vilar
+        case startar
+        case spelarIn(mapp: URL, start: Date)
+        case stoppar
+    }
+
+    @Published private(set) var inspelning: Inspelning = .vilar
+    @Published private(set) var senasteFel: String?
+
+    let provlage: Provlage?
+    private let fangst: Ljudfangst = SkarmfangstLjud()
+    private var skrivare: Filskrivare?
+
+    init(provlage: Provlage?) {
+        self.provlage = provlage
+        if let provlage {
+            Logg.skriv("Startad i provläge, rot \(provlage.rot.path)")
+            skrivTillstand()
+        } else {
+            Logg.skriv("Startad")
+        }
+    }
+
+    /// ~/Transkriberingar, i provläge <rot>/Transkriberingar (9.1, 14.3).
+    var transkriberingar: URL {
+        provlage?.transkriberingar
+            ?? FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Transkriberingar", isDirectory: true)
+    }
+
+    // MARK: Inspelning
+
+    func spelaIn(paketID: String) async {
+        guard inspelning == .vilar else { return }
+        senasteFel = nil
+        // Behörigheten (10.5). I provläge frågar appen aldrig, utan räknar svaret som ett fel.
+        if !CGPreflightScreenCaptureAccess() {
+            if provlage != nil {
+                misslyckades(Fangstfel.behorighetSaknas, paketID: paketID); return
+            }
+            if !CGRequestScreenCaptureAccess() {
+                misslyckades(Fangstfel.behorighetSaknas, paketID: paketID); return
+            }
+        }
+        inspelning = .startar
+        let start = Date()
+        let mapp: URL
+        let skrivare: Filskrivare
+        do {
+            try FileManager.default.createDirectory(at: transkriberingar, withIntermediateDirectories: true)
+            let namn = Mappnamn.ledigt(Mappnamn.startnamn(start), i: transkriberingar)
+            mapp = transkriberingar.appendingPathComponent(namn, isDirectory: true)
+            try FileManager.default.createDirectory(at: mapp, withIntermediateDirectories: false)
+            skrivare = try Filskrivare(mapp: mapp)
+        } catch {
+            Logg.skriv("Kunde inte skapa inspelningens mapp eller fil: \(error)")
+            inspelning = .vilar
+            misslyckades(error, paketID: paketID)
+            return
+        }
+        do {
+            try await fangst.starta(paketID: paketID, vidLjud: { b in skrivare.skriv(b) }, vidAvbrott: { [weak self] fel in
+                Task { @MainActor in await self?.avbruten(fel) }
+            })
+        } catch {
+            try? await skrivare.stang()   // ingen buffert har kommit: filen tas bort
+            try? FileManager.default.removeItem(at: mapp)
+            inspelning = .vilar
+            misslyckades(error, paketID: paketID)
+            return
+        }
+        self.skrivare = skrivare
+        inspelning = .spelarIn(mapp: mapp, start: start)
+        Logg.skriv("Spelar in till \(mapp.path)")
+        skrivTillstand()
+    }
+
+    /// Stoppar och stänger filen. I steg 3 inget mer; ompackningen kommer i steg 5.
+    func stoppa() async {
+        guard case let .spelarIn(mapp, _) = inspelning else { return }
+        inspelning = .stoppar
+        await fangst.stoppa()
+        await stangFil(mapp)
+        inspelning = .vilar
+        skrivTillstand()
+    }
+
+    /// Strömmen stoppades av systemet, till exempel när den inspelade appen avslutades (11).
+    private func avbruten(_ fel: Error?) async {
+        guard case let .spelarIn(mapp, _) = inspelning else { return }
+        inspelning = .stoppar
+        await stangFil(mapp)
+        inspelning = .vilar
+        skrivTillstand()
+    }
+
+    private func stangFil(_ mapp: URL) async {
+        guard let skrivare else { return }
+        self.skrivare = nil
+        do {
+            try await skrivare.stang()
+            Logg.skriv(String(format: "Filen stängd: %.1f s, %d tappade buffertar", skrivare.langd, skrivare.tappadeBuffertar))
+        } catch Filskrivare.Fel.ingetLjud {
+            Logg.skriv("Inget ljud kom under inspelningen; ingen fil sparades i \(mapp.lastPathComponent)")
+        } catch {
+            Logg.skriv("Filen kunde inte stängas: \(error)")
+        }
+    }
+
+    // MARK: Fel
+
+    private func misslyckades(_ fel: Error, paketID: String) {
+        let kod = (fel as? Fangstfel)?.kod ?? "annat"
+        Logg.skriv("Inspelningen startade inte: \(kod) (\(fel))")
+        senasteFel = kod
+        if provlage != nil { skrivTillstand(); return }
+        visaVarning(fel, paketID: paketID)
+    }
+
+    /// Varningsrutorna i avsnitt 11, för de två fel som steg 3 kan ge.
+    private func visaVarning(_ fel: Error, paketID: String) {
+        let ruta = NSAlert()
+        ruta.alertStyle = .warning
+        switch fel as? Fangstfel {
+        case .appenArInteIgang:
+            let app = Appnamn.namn(paketID)
+            ruta.messageText = "\(app) är inte igång."
+            ruta.informativeText = "Starta \(app) och sändningen, och välj sedan Spela in igen."
+            ruta.addButton(withTitle: "OK")
+            NSApp.activate(ignoringOtherApps: true)
+            ruta.runModal()
+        case .behorighetSaknas:
+            ruta.messageText = "TScribe får inte spela in ljud."
+            ruta.informativeText = "Öppna Systeminställningar ▸ Integritet och säkerhet ▸ Inspelning av skärm och systemljud och slå på TScribe. Starta sedan om TScribe."
+            ruta.addButton(withTitle: "Öppna Systeminställningar")
+            ruta.addButton(withTitle: "Avbryt")
+            NSApp.activate(ignoringOtherApps: true)
+            if ruta.runModal() == .alertFirstButtonReturn,
+               let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
+                NSWorkspace.shared.open(url)
+            }
+        case nil:
+            break   // Andra fel visas i steg 15.
+        }
+    }
+
+    // MARK: Provläge
+
+    func hantera(_ url: URL) {
+        guard let provlage else {
+            Logg.skriv("URL-kommando utanför provläge, struntar i det: \(url.absoluteString)")
+            return
+        }
+        guard let k = Provlage.Kommando(url) else {
+            Logg.skriv("Okänt URL-kommando: \(url.absoluteString)"); return
+        }
+        Logg.skriv("Provläge: \(k.namn) \(k.parametrar)")
+        _ = provlage
+        switch k.namn {
+        case "spela-in":
+            Task { await spelaIn(paketID: k.parametrar["paket"] ?? Installningar.fangstPaketID) }
+        case "stoppa":
+            Task { await stoppa() }
+        case "avsluta":
+            NSApp.terminate(nil)
+        default:
+            Logg.skriv("Okänt kommando i provläge: \(k.namn)")
+        }
+    }
+
+    private func skrivTillstand() {
+        guard let provlage else { return }
+        var t = Provlage.Tillstand(tillstand: "redo", mapp: nil, fel: senasteFel, senastKlar: nil)
+        if case let .spelarIn(mapp, _) = inspelning {
+            t.tillstand = "spelarIn"; t.mapp = mapp.path
+        } else if senasteFel != nil {
+            t.tillstand = "fel"
+        }
+        provlage.skriv(t)
+    }
+
+    /// Kallas när appen avslutas: stänger filen ordentligt (7.4).
+    func avslutas() async {
+        if case .spelarIn = inspelning { await stoppa() }
+    }
+}
+
+/// Inställningarna i 9.3 som steg 3 behöver.
+enum Installningar {
+    static var fangstPaketID: String {
+        UserDefaults.standard.string(forKey: "fangstPaketID") ?? "com.apple.Safari"
+    }
+    static var sprak: String { UserDefaults.standard.string(forKey: "sprak") ?? "sv" }
+}
+
+enum Appnamn {
+    /// Appens namn för menyraderna, hämtat från appen med paket-id:t.
+    static func namn(_ paketID: String) -> String {
+        if let url = NSWorkspace.shared.urlForApplication(withBundleIdentifier: paketID) {
+            return FileManager.default.displayName(atPath: url.path).replacingOccurrences(of: ".app", with: "")
+        }
+        return paketID
+    }
+}

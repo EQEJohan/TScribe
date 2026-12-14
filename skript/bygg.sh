@@ -13,13 +13,26 @@ if ! security find-identity -p codesigning | grep -q "\"$IDENTITET\""; then
 fi
 
 swift build -c release --arch arm64
-BIN="$(swift build -c release --arch arm64 --show-bin-path)/TScribe"
+BINMAPP="$(swift build -c release --arch arm64 --show-bin-path)"
+
+# Sätter ihop och signerar en app: bygg_app <namn> <plist> <paket-id>
+bygg_app() {
+  local NAMN="$1" PLIST="$2" ID="$3"
+  local APP="bygge/$NAMN.app"
+  rm -rf "$APP"
+  mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
+  cp "$BINMAPP/$NAMN" "$APP/Contents/MacOS/$NAMN"
+  cp "$PLIST" "$APP/Contents/Info.plist"
+  codesign --force --sign "$IDENTITET" --identifier "$ID" "$APP"
+}
+
+# Spelarappen för kedjeprovet (14.3), intill huvudappen.
+bygg_app TScribeSpelare Resurser/Spelare-Info.plist se.eqe.tscribe.spelare
+rm -rf /Applications/TScribeSpelare.app
+ditto bygge/TScribeSpelare.app /Applications/TScribeSpelare.app
+
+bygg_app TScribe Resurser/Info.plist se.eqe.tscribe
 APP="bygge/TScribe.app"
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN" "$APP/Contents/MacOS/TScribe"
-cp Resurser/Info.plist "$APP/Contents/Info.plist"
-codesign --force --sign "$IDENTITET" --identifier se.eqe.tscribe "$APP"
 codesign -d -r- "$APP"                       # skriver ut signeringskravet
 pkill -x TScribe || true
 # Vänta tills den gamla processen är borta (högst 10 sekunder); annars kan open misslyckas
