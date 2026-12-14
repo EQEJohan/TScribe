@@ -9,7 +9,18 @@ Dokumentet skrevs i en molnsession utan macOS. Påståenden om API:er, flaggor o
 - **whisper.cpp**: `examples/cli/cli.cpp`, `src/whisper.cpp`, `models/download-ggml-model.sh` och `README.md` på grenen `master` i `ggml-org/whisper.cpp`, lästa 2026-12-14.
 - **Apples dokumentation**: sidorna för de API:er som nämns, lästa samma dag. Lägsta macOS-version står inom parentes efter API-namnet när den är hämtad därifrån.
 
-Allt annat är märkt **(att verifiera på Macen)**. Det gäller bland annat allt om Hugging Face och Homebrew, som inte gick att nå, och allt om hur macOS faktiskt beter sig. Varje sådan punkt har ett byggsteg (avsnitt 15) där den prövas. Om en punkt visar sig vara fel: följ reservvägen som står intill, och rätta dokumentet.
+- **Homebrew**: `Library/Homebrew/brew.sh`, `utils/auto-update.sh`, `cmd/outdated.rb` och `docs/Manpage.md` i `Homebrew/brew`, och `install.sh` i `Homebrew/install`, lästa på GitHub samma dag. Formeln för whisper-cpp och sajten formulae.brew.sh gick inte att nå.
+- **GitHubs kommandoradsverktyg `gh`**: källkoden för `auth login`, `auth setup-git`, `auth status` och `repo clone` i `cli/cli`, läst samma dag.
+
+Allt annat är märkt **(att verifiera på Macen)**. Det gäller bland annat allt om Hugging Face, det mesta om hur Homebrew och `gh` beter sig när de körs, och allt om hur macOS faktiskt beter sig. Varje sådan punkt har ett byggsteg (avsnitt 15) där den prövas. Om en punkt visar sig vara fel: följ reservvägen som står intill, och rätta dokumentet.
+
+### Ändrat i revision 3
+
+Två tillägg från ägaren: appen ska gå att installera på flera datorer, och den ska själv hålla reda på om whisper är aktuellt.
+
+- **Nya avsnitt:** 6.7 (whisper hålls aktuell) och 10.6–10.10 (installation på flera datorer och uppdatering av appen).
+- **Ändrade avsnitt:** 1 (grunddata), 6.1, 7.2, 7.4, 8, 9.2–9.4, 10.2, 11, 12, 13, 14.2–14.4.
+- **Byggsteg:** steg 0–14, extrasteg A och steg 16 är oförändrade. Steg 15 har fått en mening om vilka felfall som hör till de nya stegen. Steg 17–20 är nya och byggs efter steg 16. Ändringarna i `skript/bygg.sh` görs i steg 17 och 18, inte i steg 1; den som redan har börjat på steg 0 och 1 behöver inte göra om något.
 
 ## 1. Översikt
 
@@ -44,7 +55,9 @@ Grunddata:
 | Arkitektur | arm64 |
 | Språk i gränssnittet | Svenska, hårdkodade strängar |
 | Sandlåda | Nej |
-| Nätverk | Bara för att hämta modellfiler från huggingface.co |
+| Nätverk | Modellfiler hämtas från huggingface.co. Homebrew frågar sina egna servrar om whisper-cpp (6.7). `git` frågar github.com om en nyare version av appen (10.8). Inget ljud och ingen text lämnar datorn. |
+| Installation | Varje dator bygger appen själv med ett kommando (10.6). Ingen notarisering, inget installationspaket. |
+| Datorer | Apple Silicon, macOS 14 eller senare. Transkript, ordlistor, inställningar och modeller finns per dator och delas inte. |
 
 ## 2. Ljudfångst
 
@@ -232,10 +245,11 @@ brew install whisper-cpp
 Programmet heter `whisper-cli` och hamnar i `/opt/homebrew/bin/whisper-cli` **(att verifiera på Macen: formelns namn, programmets namn och att bygget har Metal påslaget)**. En app som startas från Finder ärver inte skalets `PATH`, så appen letar på fasta platser i den här ordningen:
 
 1. Sökvägen i inställningen `whisperSokvag`, om den är satt (dold inställning, sätts med `defaults write`).
-2. `/opt/homebrew/bin/whisper-cli`
-3. `/usr/local/bin/whisper-cli`
+2. Sökvägen i inställningen `whisperReserv`, om den är satt. Appen sätter den själv när en ny version inte klarar kontrollen (6.7).
+3. `/opt/homebrew/bin/whisper-cli`
+4. `/usr/local/bin/whisper-cli`
 
-Installationen görs en gång och är det enda terminalkommandot användaren behöver. Appen talar om när programmet saknas (avsnitt 11).
+På ägarens första Mac installeras programmet i byggsteg 0. På övriga datorer gör installationskommandot det (10.6). Därefter håller appen reda på om Homebrew har en nyare version (6.7). Appen talar om när programmet saknas (avsnitt 11).
 
 ### 6.2 Modellfiler
 
@@ -343,6 +357,73 @@ Det här är uppskattningar, inte mätningar. Byggsteg 9 mäter.
 - Den kvantiserade svenska modellen (`q5_0`) sparar minne och disk men väntas inte bli snabbare med Metal. Den är en utväg om minnet inte räcker (Mac med 16 GB bör klara den fulla).
 - Känd svaghet: Whisper kan hitta på text under lång tystnad eller väntmusik, och med `--carry-initial-prompt` kan det den hittar på vara ordlistan. Dyker det upp i proven: lägg till `-sns` (undertrycker token som inte är tal) och pröva igen.
 
+### 6.7 whisper hålls aktuell
+
+Ägarens beslut: appen kontrollerar vid start och en gång om dygnet om Homebrew har en nyare whisper-cpp. Finns det en visas menyraden `Uppdatera whisper`, och ägaren väljer när. Uppdateringen görs aldrig under en inspelning eller en transkribering. Modellfilerna (KB-Whisper, large-v3) byts aldrig automatiskt.
+
+**Kontrollen.** Appen frågar Homebrew, som redan vet vad som är installerat och hur versioner jämförs:
+
+```
+/opt/homebrew/bin/brew outdated --json=v2 --formula whisper-cpp
+/opt/homebrew/bin/brew list --versions whisper-cpp
+```
+
+- `brew outdated` hämtar själv färska uppgifter innan det svarar, högst en gång per dygn (`HOMEBREW_AUTO_UPDATE_SECS`, standard 86400). Appen behöver därför inget eget nätverksanrop och ingen egen versionsjämförelse.
+- Svaret är JSON. Finns en nyare version ser det ut så här; annars är listan `formulae` tom. Fältnamnen är hämtade ur `outdated.rb`; den exakta formen är **att verifiera på Macen**.
+
+```json
+{ "formulae": [ { "name": "whisper-cpp", "installed_versions": ["1.8.2"],
+                  "current_version": "1.8.3", "pinned": false, "pinned_version": null } ],
+  "casks": [] }
+```
+
+- `brew list --versions whisper-cpp` ger raden `whisper-cpp 1.8.2`, som är den installerade versionen när inget nyare finns. Versionsnumren här och i resten av dokumentet är exempel.
+- Miljö för alla anrop till `brew`: `PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin` (en app som startas från Finder har inte skalets `PATH`) och `HOMEBREW_NO_ENV_HINTS=1`. Sökvägen till `brew` kan bytas med den dolda inställningen `brewSokvag`; testerna använder det.
+
+**Så att starten inte blir långsammare.**
+
+- Den första kontrollen görs 15 sekunder efter start, på en egen bakgrundskö (`Process` med `qualityOfService = .utility`). Menyn väntar aldrig på den.
+- Det senast kända svaret sparas i inställningarna (9.3), så menyn kan visa raden direkt vid nästa start, innan någon ny kontroll har gjorts.
+- Därefter tittar en timer en gång i timmen: har det gått 24 timmar sedan den senaste lyckade kontrollen, eller en timme sedan en misslyckad, görs en ny. En timer per timme i stället för en per dygn, eftersom en Mac som sover hoppar över tider.
+- Ingen kontroll görs medan en inspelning pågår eller kön inte är tom. Den görs vid nästa tillfälle.
+- Tidsgräns 120 sekunder, därefter avslutas processen.
+
+**Så att nätverksfel inte syns.** Varje fel i kontrollen – inget nätverk, avslutskod skild från 0, svar som inte går att tolka, tidsgränsen, `brew` saknas – ger en rad i `tscribe.log` och ingenting annat. Ingen ruta, ingen notis, och menyn behåller det som senast var känt. Det enda stället där ett fel syns är statusraden i inställningsfönstret (9.4), som visar när kontrollen senast lyckades. Utan nätverk väntas `brew outdated` varna på stderr och svara utifrån de uppgifter det redan har **(att verifiera på Macen)**.
+
+**Vad menyn visar.** Raderna står i 7.2. Både installerad och tillgänglig version visas: `Uppdatera whisper (1.8.2 → 1.8.3)`. Raden går att välja bara när ingen inspelning pågår, kön är tom och ingen annan uppdatering körs; annars är den grå och säger varför. Ingen notis skickas och ikonen ändras inte när en ny version finns. Är formeln låst med `brew pin` (`pinned` är sant) visas ingen rad; inställningsfönstret säger att den är låst.
+
+**Uppdateringen.** När raden väljs:
+
+1. `whisperKontrollBehovs` sätts till sant (9.3), så att kontrollen görs även om appen avslutas eller kraschar mitt i.
+2. `brew upgrade --formula whisper-cpp` körs med `HOMEBREW_NO_INSTALL_CLEANUP=1`, så att den gamla versionen ligger kvar i `/opt/homebrew/Cellar/whisper-cpp/<gammal version>/` tills den nya är kontrollerad **(att verifiera på Macen: sökvägen)**. All utdata skrivs till `~/Library/Logs/TScribe/whisper-uppdatering-<datum>_<tid>.log`. Tidsgräns 20 minuter.
+3. Den installerade versionen läses på nytt med `brew list --versions`. Är den densamma som förut har uppdateringen inte gjorts, och det räknas som ett fel (avsnitt 11).
+4. Kontrollen nedan körs.
+5. Godkänd kontroll: `brew cleanup whisper-cpp` tar bort den gamla versionen, `whisperReserv` töms, `whisperVerifieradVersion` sätts och notisen i avsnitt 8 skickas.
+
+Homebrew kan vid samma tillfälle uppdatera paket som whisper-cpp bygger på. Det är Homebrews eget beteende och hindras inte.
+
+**Under uppdateringen går det att spela in.** En inspelning får aldrig vänta på whisper. Stoppas en inspelning medan uppdateringen eller kontrollen körs läggs jobbet i kön och väntar där; det startar när kontrollen är klar.
+
+**Kontrollen efteråt: fungerar whisper-cli fortfarande med de flaggor designen använder?** Den görs i två delar och tar under en minut.
+
+1. *Flaggorna finns.* `whisper-cli --help` körs. Texten kommer på stderr och avslutskoden är 0 (enligt `cli.cpp`). Texten ska innehålla vart och ett av de långa namnen på flaggorna i 6.3: `--model`, `--file`, `--language`, `--threads`, `--beam-size`, `--best-of`, `--output-txt`, `--output-srt`, `--output-file`, `--print-progress`, `--prompt` och `--carry-initial-prompt`.
+2. *En riktig körning.* Appen skapar en kort ljudfil med `/usr/bin/say -o <tillfällig mapp>/prov.aiff "Detta är ett prov av transkriberingen."` (systemets förvalda röst; vad den säger spelar ingen roll), omvandlar den med `Omvandlare` och kör `whisper-cli` med **samma kod som bygger det riktiga anropet** (`WhisperAnrop`), med prompten `Namn och termer: prov.` och modellen för det valda språket. Godkänt när avslutskoden är 0, stderr inte innehåller `error: unknown argument`, båda utfilerna finns och `transkript.txt` inte är tom. Tidsgräns 5 minuter. Raden om okänt argument behövs eftersom `whisper-cli` enligt `cli.cpp` skriver ut hjälptexten och ger avslutskod 0 när det får en flagga det inte känner till.
+
+Finns ingen modell hämtad på datorn görs bara del 1, och det loggas.
+
+Utfallen:
+
+| Utfall | Vad appen gör | Vad användaren får veta |
+|---|---|---|
+| Båda delarna godkända | Den nya versionen används. | Notisen `whisper är uppdaterat` (avsnitt 8). |
+| Bara `--carry-initial-prompt` saknas, resten godkänt | Den nya versionen används utan den flaggan (som i 6.3). | Notisen `whisper är uppdaterat` med tillägget att ordlistan bara verkar i början av varje inspelning. |
+| Något annat faller, och den gamla versionen i Cellar klarar samma kontroll | `whisperReserv` sätts till den gamla versionens `whisper-cli`, och den används tills en senare version klarar kontrollen. Den gamla versionen städas inte bort. | Notisen `whisper 1.8.3 fungerar inte med TScribe`. Statusraden i inställningsfönstret säger vilken version som används. |
+| Något annat faller, och den gamla versionen finns inte kvar eller klarar inte heller kontrollen | Jobb i kön misslyckas som vid `whisper-cli misslyckas` (avsnitt 11); ljudet sparas alltid. | Varningsrutan `whisper fungerar inte efter uppdateringen` (avsnitt 11) och en grå varningsrad i menyn tills en kontroll går igenom. |
+
+Att den gamla versionen går att köra direkt ur Cellar efter att en ny har länkats in är **att verifiera på Macen** (steg 19). Fungerar det inte stryks tredje raden, och fjärde raden gäller i dess ställe.
+
+**Om whisper byts utanför appen.** Kör någon `brew upgrade` i Terminal byts whisper-cpp utan att appen har valt det. Appen jämför därför den installerade versionen med `whisperVerifieradVersion` vid start och vid varje daglig kontroll. Skiljer de sig, eller är `whisperKontrollBehovs` sant, körs kontrollen ovan så snart inget spelas in och kön är tom. Ligger ett jobb i kön väntar det den minuten.
+
 ## 7. Menyn
 
 Appen är en `MenuBarExtra` med menystil. Info.plist har `LSUIElement = true`, så appen har ingen Dock-ikon. Menyn byggs om varje gång den öppnas; tiden som visas är alltså tiden då menyn öppnades.
@@ -377,8 +458,9 @@ Kö:           tom ──▶ [jobb 1 körs] [jobb 2 väntar] …  ──klart/fe
 - Ett jobb som misslyckas eller avbryts stoppar inte kön; nästa jobb startar.
 - Kön finns bara i minnet. Avslutas appen blir de jobb som inte är klara avbrutna inspelningar (9.1), som tas upp från menyn.
 - Macen hålls vaken (avsnitt 4) så länge en inspelning pågår eller kön inte är tom.
+- Kön står still medan whisper uppdateras eller kontrolleras (6.7). Jobb som läggs till under tiden väntar och startar när kontrollen är klar.
 
-**Menyn** byggs av tre delar uppifrån och ner: inspelningsdelen, ködelen (bara när kön inte är tom) och den fasta delen.
+**Menyn** byggs av fyra delar uppifrån och ner: inspelningsdelen, ködelen (bara när kön inte är tom), underhållsdelen (bara när det finns något att uppdatera eller en uppdatering körs) och den fasta delen.
 
 Inspelningsdelen när ingen inspelning pågår:
 
@@ -402,6 +484,20 @@ Ködelen:
 | `I kö: 1 inspelning` eller `I kö: 2 inspelningar` | Grå rad. Visas bara när något väntar. |
 | `Avbryt transkriberingen` | Avbryter det jobb som körs; nästa i kön startar. Ljudet behålls, och inspelningen hamnar bland de avbrutna. Under modellhämtning lyder raden `Avbryt hämtningen`. |
 | `Avbryt alla transkriberingar` | Visas bara när något väntar. Tömmer kön och avbryter det som körs. |
+| `Väntar på att whisper uppdateras – Bolaget AB Q3` | Grå rubrikrad i stället för den första raden, när kön står still under en uppdatering eller kontroll av whisper (6.7). |
+
+Underhållsdelen. Den visas bara när minst en av raderna gäller. ”Något pågår” betyder att en inspelning pågår, att kön inte är tom eller att en annan uppdatering körs.
+
+| Rad | Anmärkning |
+|---|---|
+| `Uppdatera whisper (1.8.2 → 1.8.3)` | Visas när Homebrew har en nyare whisper-cpp (6.7). Installerad version till vänster, tillgänglig till höger. Startar uppdateringen direkt, utan fråga. |
+| `Uppdatera whisper (1.8.2 → 1.8.3) – när inget pågår` | Samma rad, grå, när något pågår. Går inte att välja. |
+| `Uppdaterar whisper till 1.8.3…` | Grå rubrikrad medan `brew upgrade` körs. |
+| `Kontrollerar whisper 1.8.3…` | Grå rubrikrad medan kontrollen i 6.7 körs. |
+| `whisper fungerar inte – se Inställningar` | Grå rad med varningssymbol. Visas efter en underkänd kontroll där inte heller den gamla versionen fungerar, tills en kontroll går igenom. |
+| `Uppdatera TScribe (version från 14 dec)` | Visas när kodförrådet har en nyare version än den appen är byggd från (10.8). Datumet är den nya versionens. Startar uppdateringen direkt, utan fråga (10.9). |
+| `Uppdatera TScribe (version från 14 dec) – när inget pågår` | Samma rad, grå, när något pågår. Går inte att välja. |
+| `Uppdaterar TScribe – appen startar om när det är klart` | Grå rubrikrad medan den nya versionen byggs. Det går att spela in under tiden; då skjuts bytet upp (10.9). |
 
 Den fasta delen:
 
@@ -455,6 +551,11 @@ Samma dialog används för en avbruten inspelning, med rubriken `Avbruten inspel
 | Ingen inspelning, flera jobb i kön | `3 transkriberingar är inte klara. Om du avslutar får du starta dem igen från menyn.` | `Avsluta` · `Fortsätt` |
 | Spelar in, och kön är inte tom | `En inspelning pågår och 2 transkriberingar är inte klara. Om du avslutar sparas ljudet, men inget av det transkriberas nu.` (med ett jobb: `… och en transkribering är inte klar.`) | `Avsluta` · `Fortsätt` |
 
+| whisper uppdateras eller kontrolleras | `whisper uppdateras. Om du avslutar nu görs kontrollen av den nya versionen nästa gång TScribe startar.` | `Avsluta` · `Fortsätt` |
+| TScribe uppdateras | `TScribe uppdateras och startar snart om av sig själv. Om du avslutar nu fortsätter uppdateringen ändå.` | `Avsluta` · `Fortsätt` |
+
+Pågår en uppdatering samtidigt som en inspelning eller en transkribering visas frågan om inspelningen eller transkriberingen; den väger tyngst. Avslutas appen medan `brew upgrade` körs får Homebrew göra klart, och kontrollen görs vid nästa start eftersom `whisperKontrollBehovs` är sant (6.7).
+
 Vid Avsluta under inspelning stängs filen ordentligt (3.3 steg 1–3) innan appen går ner. Den whisper-process som körs avslutas, och dess halvfärdiga utfiler tas bort.
 
 ## 8. Notiser
@@ -470,11 +571,19 @@ Notiser skickas med `UNUserNotificationCenter`. macOS frågar en gång om appen 
 | Tystnad | `Inget ljud från Safari` | `Inspelningen fortsätter, men inget hörs. Kontrollera att sändningen spelas i Safari och att fliken inte är tystad.` | Ingenting |
 | Avbruten inspelning hittad vid start | `En avbruten inspelning finns kvar` | `Välj Transkribera avbruten inspelning i menyn.` | Ingenting |
 | Modellen saknas vid första start | `Språkmodellen behöver hämtas` | `Välj Hämta språkmodellen i menyn. Det är 3,1 GB och görs en gång.` | Ingenting |
+| whisper är uppdaterat och kontrollerat | `whisper är uppdaterat` | `Version 1.8.3 är installerad och kontrollerad.` | Ingenting |
+| Uppdaterat, men `--carry-initial-prompt` saknas | `whisper är uppdaterat` | `Version 1.8.3 är installerad. Ordlistan verkar bara i början av varje inspelning med den här versionen.` | Ingenting |
+| Den nya versionen klarar inte kontrollen, den gamla används | `whisper 1.8.3 fungerar inte med TScribe` | `TScribe använder version 1.8.2 tills vidare. Du behöver inte göra något.` | Loggen från kontrollen |
+| `brew upgrade` misslyckades | `whisper kunde inte uppdateras` | `Version 1.8.2 används som förut. Klicka för att se loggen.` | Loggen från uppdateringen |
+| Appen har startat i en ny version | `TScribe är uppdaterad` | `Version från 14 dec 2026 (a1b2c3d).` | Ingenting |
+| Bytet av app sköts upp | `Uppdateringen av TScribe väntar` | `En inspelning eller transkribering pågick när den nya versionen var färdigbyggd. Välj Uppdatera TScribe igen när den är klar.` | Ingenting |
+| Uppdateringen av appen misslyckades | `TScribe kunde inte uppdateras` | Orsaken, se avsnitt 11 | `uppdatering.log` |
 
 - **En notis per transkript.** Varje notis har mappens sökväg som identitet, så att en ny notis inte ersätter en äldre när flera transkript blir klara efter varandra.
 - Mappens sökväg ligger i notisens `userInfo`. Klicket tas emot i `userNotificationCenter(_:didReceive:withCompletionHandler:)` och öppnas med `NSWorkspace.shared.open`.
 - **Senaste transkript** i menyn öppnar samma `transkript.txt`. Sökvägen sparas i inställningarna när ett transkript blir klart. Finns filen inte längre är raden grå.
 - Om användaren har nekat notiser fungerar allt annat; texten nås genom **Senaste transkript**.
+- Ingen notis skickas när en ny version av whisper eller av appen *finns*. Det syns bara som en rad i menyn (7.2). Notiserna ovan gäller det som händer efter att du har valt att uppdatera.
 
 ## 9. Mappar, filer och inställningar
 
@@ -514,6 +623,12 @@ En mapp räknas som **avbruten** om den har `inspelning.mov`, eller `ljud.m4a` u
 | Ordlistor per bolag | `~/Library/Application Support/TScribe/ordlistor.json` (format i 6.4) |
 | Loggar | `~/Library/Logs/TScribe/` (appens egen logg `tscribe.log` och en whisper-logg per körning; loggar äldre än 30 dagar tas bort vid start) |
 | Inställningar | `UserDefaults`, domänen `se.eqe.tscribe` (filen `~/Library/Preferences/se.eqe.tscribe.plist`) |
+| Koden, på en dator som bara använder appen | `~/Library/Application Support/TScribe/Kod/` (en klon av kodförrådet, med byggresultatet i `.build/` och `bygge/`; se 10.7) |
+| Markering att appen är upptagen | `~/Library/Application Support/TScribe/upptagen` (finns så länge en inspelning pågår eller kön inte är tom; innehåller appens process-id; se 10.9) |
+| Logg från uppdatering av appen | `~/Library/Logs/TScribe/uppdatering.log` (skrivs över vid varje uppdatering) |
+| Loggar från uppdatering av whisper | `~/Library/Logs/TScribe/whisper-uppdatering-<datum>_<tid>.log` |
+
+Allt i tabellen finns per dator. Ingenting delas eller synkas mellan datorerna, inte heller `~/Transkriberingar/`. Installationskommandot och uppdateringarna rör aldrig transkript, ordlistor, inställningar eller modeller.
 
 ### 9.3 Inställningar
 
@@ -523,6 +638,21 @@ En mapp räknas som **avbruten** om den har `inspelning.mov`, eller `ljud.m4a` u
 | `sprak` | `sv` eller `en` | `sv` | Menyn |
 | `senasteTranskript` | sökväg | saknas | Appen själv |
 | `whisperSokvag` | sökväg | saknas | `defaults write se.eqe.tscribe whisperSokvag <sökväg>` |
+| `whisperReserv` | sökväg | saknas | Appen själv, när en ny version inte klarar kontrollen (6.7) |
+| `whisperInstallerad` | sträng, t.ex. `1.8.2` | saknas | Appen själv, vid varje kontroll |
+| `whisperTillganglig` | sträng, t.ex. `1.8.3` | saknas | Appen själv; saknas när inget nyare finns |
+| `whisperVerifieradVersion` | sträng | saknas | Appen själv, efter godkänd kontroll |
+| `whisperKontrollBehovs` | sant eller falskt | falskt | Appen själv, före `brew upgrade` |
+| `whisperKontrolleradSenast` | tidpunkt | saknas | Appen själv, efter varje lyckad fråga till Homebrew |
+| `appTillgangligCommit`, `appTillgangligDatum` | sträng, datum | saknas | Appen själv, när kodförrådet har en nyare version (10.8) |
+| `appKontrolleradSenast` | tidpunkt | saknas | Appen själv, efter varje lyckad fråga till kodförrådet |
+| `appKontrollFel` | `inloggning`, `kodmappSaknas`, `annat` eller saknas | saknas | Appen själv; visas i inställningsfönstret |
+| `senastKordCommit` | sträng | saknas | Appen själv, vid start; används för notisen `TScribe är uppdaterad` |
+| `kontrolleraUppdateringar` | sant eller falskt | sant | `defaults write`; falskt stänger av båda kontrollerna |
+| `brewSokvag` | sökväg | `/opt/homebrew/bin/brew` | `defaults write`; används av testerna |
+| `kodmapp` | sökväg | saknas | `defaults write`; går före `TScribeKodmapp` i Info.plist (10.7); används av testerna |
+
+Var appen är byggd ifrån står inte i inställningarna utan i appens Info.plist (10.7), så att uppgiften följer den installerade appen.
 
 ### 9.4 Inställningsfönstret
 
@@ -541,6 +671,11 @@ Ett SwiftUI-fönster (`Settings`-scen) som öppnas från menyn med `SettingsLink
 | Statusrad 2 | `Engelska (Whisper large-v3): hämtad` eller `inte hämtad` med knappen `Hämta` |
 | Statusrad 3 | `whisper-cli: /opt/homebrew/bin/whisper-cli` eller `whisper-cli saknas. Installera med: brew install whisper-cpp` |
 | Statusrad 4 | `Behörighet att spela in ljud: tillåten` eller `inte tillåten` med knappen `Öppna Systeminställningar` |
+| Statusrad 5, whisper-version | En av: `whisper 1.8.2 – senaste versionen. Kontrollerad 14 dec 09.12.` · `whisper 1.8.2 – version 1.8.3 finns.` med knappen `Uppdatera` (grå när något pågår) · `whisper 1.8.2 används – version 1.8.3 fungerar inte med TScribe.` · `whisper 1.8.3 fungerar inte. Kör i Terminal: brew reinstall whisper-cpp` med knappen `Kontrollera igen` · `whisper 1.8.2 – låst i Homebrew (brew pin), kontrolleras inte.` · `Homebrew hittades inte – whisper kontrolleras inte.` |
+| Statusrad 6, appens version | En av: `TScribe – version från 12 dec 2026 (a1b2c3d). Kontrollerad 14 dec 09.12.` · `TScribe – version från 12 dec 2026 (a1b2c3d). Version från 14 dec finns.` med knappen `Uppdatera` (grå när något pågår) · `… Kunde inte kontrollera: den här datorn är inte inloggad på GitHub. Kör installationskommandot i Terminal igen.` · `… Kunde inte kontrollera: kodmappen saknas. Kör installationskommandot i Terminal igen.` · `… Byggd från en kodmapp med egna ändringar – uppdateras för hand.` |
+| Knapp under statusraderna | `Sök efter uppdateringar nu`. Gör båda kontrollerna direkt. Grå medan en inspelning pågår eller kön inte är tom. Det här är det enda stället där en misslyckad kontroll visas: raden får då tillägget `Senaste försöket misslyckades 14 dec 10.05.` |
+
+Datum i statusraderna skrivs som i menyn (`14 dec 09.12`). Har ingen kontroll lyckats ännu står `Inte kontrollerad ännu.` i stället för `Kontrollerad …`.
 
 Ordlistorna går alltså att ändra på två ställen: i stoppdialogen, där det oftast sker, och här, där det också går att ta bort ett bolag. Ett bolag byter inte namn; ta bort det och lägg till ett nytt.
 
@@ -572,6 +707,7 @@ Reservväg för hand: Nyckelhanterare ▸ Certifikatassistent ▸ Skapa ett cert
 - Kontroll: `security find-identity -p codesigning` ska lista `TScribe Signering`. Att den visas som ej betrodd hindrar inte signering **(att verifiera på Macen)**.
 - Certifikatet gäller i tio år. Om det skapas om kommer behörighetsfrågan en gång till.
 - Den privata nyckeln finns bara i nyckelringen och ska inte checkas in.
+- **Varje dator har sitt eget certifikat.** Det skapas av samma skript första gången installationskommandot körs på datorn (10.6) och flyttas aldrig mellan datorer. Signeringskravet skiljer sig därför mellan datorerna men är detsamma från bygge till bygge på en och samma dator, och det är det behörigheten hänger på (10.10).
 
 ### 10.3 Bygge utan Xcode-projekt
 
@@ -607,6 +743,8 @@ open /Applications/TScribe.app
 | `CFBundleURLTypes` | Schemat `tscribe`. Lyds bara i provläge (14.3). |
 | `NSAudioCaptureUsageDescription` | Bara om processtappar används: `TScribe spelar in ljudet från din webbläsare för att kunna transkribera det.` |
 
+I steg 17 och 18 får skriptet två tillägg: det stämplar Info.plist med var appen är byggd ifrån (10.7), och det får flaggan `--forsiktigt` för uppdateringar (10.9). Utan flaggan gör det som ovan.
+
 Appen körs alltid från `/Applications/TScribe.app`. Den får inte startas med `swift run` eller direkt ur Xcode: då körs den nakna programfilen utan paket, och behörigheter och notiser hamnar på fel identitet eller fungerar inte.
 
 ### 10.4 Xcode eller bara kommandoradsverktygen
@@ -627,6 +765,210 @@ Upplägget fungerar med båda. Skillnaderna:
 - Efter att behörigheten har slagits på i Systeminställningar behöver appen oftast startas om **(att verifiera på Macen)**. Appen säger det (avsnitt 11).
 - För prov: `tccutil reset ScreenCapture se.eqe.tscribe` nollställer behörigheten så att frågan kan framkallas på nytt **(att verifiera på Macen: tjänstens namn)**.
 
+### 10.6 Installation på flera datorer: ett kommando
+
+Ägarens beslut: varje dator bygger appen själv, med ett enda kommando. Det kostar ingenting, kräver inget Apple-utvecklarkonto och ingen notarisering. Varje dator behöver kommandoradsverktygen och Homebrew, får sitt eget självsignerade certifikat och uppdateras genom att kommandot körs igen eller från en menyrad i appen (10.9).
+
+Antaganden, som ägaren inte har svarat på: alla datorerna är Apple Silicon-Macar med macOS 14 eller senare, och transkript, ordlistor och inställningar finns per dator och delas inte.
+
+Varför det fungerar utan notarisering: en app som byggs på datorn där den körs har inte den karantänmärkning som nedladdade appar får, så Gatekeeper prövar den inte **(att verifiera på Macen, steg 20)**.
+
+**Kommandot har två delar.** Startraden klistras in i Terminal och skaffar koden. Skriptet `skript/installera.sh` i koden gör resten. Startraden behövs eftersom kodförrådet är privat: skriptet går inte att hämta förrän datorn är inloggad på GitHub (10.8).
+
+Startraden, som den står i README:
+
+```
+/bin/bash -c 'set -e; [ "$(uname -m)" = arm64 ] || { echo "TScribe kräver en Mac med Apple Silicon."; exit 1; }; K="$HOME/Library/Application Support/TScribe/Kod"; if [ ! -d "$K/.git" ]; then [ -x /opt/homebrew/bin/brew ] || /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"; eval "$(/opt/homebrew/bin/brew shellenv)"; command -v gh >/dev/null || brew install gh; gh auth status --hostname github.com >/dev/null 2>&1 || gh auth login --hostname github.com --git-protocol https --web; mkdir -p "$(dirname "$K")"; gh repo clone EQEJohan/TScribe "$K"; fi; exec /bin/bash "$K/skript/installera.sh"'
+```
+
+Den gör detta, och hoppar över det som redan är gjort:
+
+1. Stannar med ett meddelande om Macen inte är Apple Silicon.
+2. Finns koden redan på sin plats (10.7) går den direkt till punkt 6.
+3. Installerar Homebrew med Homebrews eget installationsskript om `/opt/homebrew/bin/brew` saknas. Det skriptet installerar också Xcodes kommandoradsverktyg om de saknas (enligt `install.sh`) och frågar efter datorns lösenord.
+4. Installerar `gh` med Homebrew och loggar in på GitHub om datorn inte redan är inloggad (`gh auth login --web`: en engångskod visas i Terminal och skrivs in i webbläsaren).
+5. Klonar kodförrådet till `~/Library/Application Support/TScribe/Kod/`.
+6. Lämnar över till `skript/installera.sh`.
+
+Att raden går igenom på en ny Mac är **att verifiera på Macen** (steg 20); den är bara syntaxkontrollerad med `bash -n`.
+
+**`skript/installera.sh`** körs från den kodmapp det ligger i. Varje punkt kontrollerar först och gör något bara om det behövs:
+
+| Nr | Kontrollerar | Gör om det saknas | Frågar ägaren efter |
+|---|---|---|---|
+| 1 | `uname -m` är `arm64` och `sw_vers -productVersion` är 14.0 eller senare | Stannar: `TScribe kräver en Mac med Apple Silicon och macOS 14 eller senare.` | – |
+| 2 | Att appen inte är upptagen: filen `upptagen` (9.2) finns inte, eller dess process-id lever inte | Stannar med avslutskod 3: `TScribe spelar in eller transkriberar. Vänta tills det är klart och kör kommandot igen.` | – |
+| 3 | `/opt/homebrew/bin/brew` finns | Kör Homebrews installationsskript | Datorns lösenord och ett Retur. Kontot måste få administrera datorn. |
+| 4 | `xcode-select -p` ger en sökväg och `swift --version` fungerar | Kör `xcode-select --install`, som öppnar systemets installationsruta, och stannar: `Installera kommandoradsverktygen i rutan som öppnades och kör sedan kommandot igen.` Behövs normalt inte, eftersom punkt 3 redan har installerat dem. | Ett klick i rutan |
+| 5 | `brew list --versions whisper-cpp` ger en rad | `brew install whisper-cpp`. En version som redan finns uppgraderas inte här; det gör menyraden (6.7). | – |
+| 6 | `git ls-remote origin` fungerar utan att fråga (med `GIT_TERMINAL_PROMPT=0`) | `brew install gh`, `gh auth login --hostname github.com --git-protocol https --web`, `gh auth setup-git --hostname github.com` | Inloggning på GitHub i webbläsaren, med engångskoden från Terminal |
+| 7 | Kodmappen står på grenen `main` och har inga egna ändringar (`git status --porcelain` är tom) | Är det så: `git pull --ff-only origin main`, och om skriptet självt ändrades startar det om sig med `exec`. Är det inte så (ägarens utvecklingsdator): skriver `Kodmappen har egna ändringar – bygger det som finns.` och hämtar ingenting. | – |
+| 8 | `security find-identity -p codesigning` listar `TScribe Signering` | Kör `skript/skapa-certifikat.sh` (10.2). **Ett certifikat som finns skapas aldrig om**; då skulle behörighetsfrågan komma tillbaka. | Nyckelringen kan fråga efter inloggningslösenordet, och första gången `codesign` använder nyckeln: Tillåt alltid |
+| 9 | – | `skript/bygg.sh --forsiktigt` (10.9): bygger, signerar, byter appen i `/Applications` och startar den | – |
+| 10 | – | Skriver avslutningstexten nedan | – |
+
+Avslutningstexten:
+
+```
+TScribe är installerad.
+Det som återstår görs i appen, en gång på den här datorn:
+  1. Välj Hämta språkmodellen för svenska i menyn (3,1 GB).
+  2. Välj Spela in från Safari. macOS frågar om TScribe får spela in skärm och systemljud.
+     Slå på TScribe i Systeminställningar och starta om appen.
+  3. Tillåt notiser när macOS frågar.
+```
+
+Vid en omkörning där appen redan fanns lyder första raden `TScribe är uppdaterad.` och resten skrivs inte.
+
+**Det är ofarligt att köra kommandot igen.** Det är också så en avbruten installation återupptas och ett av de två sätten att uppdatera. Skriptet
+
+- installerar inget som redan finns och uppgraderar inget annat än appen,
+- skapar aldrig om certifikatet,
+- rör aldrig `~/Transkriberingar/`, ordlistorna, inställningarna, modellerna eller behörigheterna,
+- hämtar kod bara framåt (`--ff-only`) och aldrig över egna ändringar,
+- stannar om appen spelar in eller transkriberar.
+
+Med flaggan `--torrkorning` gör skriptet ingenting utom att skriva en rad per punkt, `finns` eller `skulle göras`. Testerna använder den (14.2).
+
+Startad från appen (10.9) får skriptet flaggan `--fran-appen`. Då görs inget som kräver en människa vid Terminal: saknas något i punkt 3–6 eller 8 avslutas skriptet med en kod som appen översätter till en text (avsnitt 11).
+
+| Avslutskod | Betydelse |
+|---|---|
+| 0 | Klart. |
+| 3 | Appen var upptagen. Inget har bytts. |
+| 4 | Kodmappen har egna ändringar eller står inte på `main` (bara med `--fran-appen`). |
+| 5 | Något saknas som kräver Terminal: Homebrew, kommandoradsverktygen, whisper-cpp eller certifikatet (bara med `--fran-appen`). |
+| 6 | Koden kunde inte hämtas: inget nätverk, eller datorn är inte inloggad på GitHub. |
+| annat | Bygget eller signeringen misslyckades. |
+
+Tid och utrymme, som uppskattningar **(att verifiera på Macen, steg 20)**: en halvtimme första gången, det mesta nedladdning, och cirka 10 GB med kommandoradsverktyg, Homebrew, whisper-cpp, byggresultat och den svenska modellen. En omkörning tar ett par minuter.
+
+### 10.7 Var koden ligger
+
+- **På en dator som bara använder appen:** `~/Library/Application Support/TScribe/Kod/`. Mappen syns inte i Finder om man inte letar, den följer med i säkerhetskopior och den kan tas bort; då hämtar startraden den på nytt.
+- **På ägarens utvecklingsdator:** där den lokala sessionen har sin klon. `installera.sh` använder alltid den kodmapp det självt ligger i.
+
+Appen får veta var den är byggd ifrån genom att `bygg.sh` skriver in det i den byggda appens Info.plist, före signeringen:
+
+| Nyckel | Värde | Hämtas med |
+|---|---|---|
+| `TScribeKodmapp` | Kodmappens sökväg | `git rev-parse --show-toplevel` |
+| `TScribeCommit` | Den version appen är byggd från | `git rev-parse HEAD` |
+| `TScribeCommitDatum` | Den versionens datum | `git log -1 --format=%cI` |
+| `TScribeEgnaAndringar` | Sant om kodmappen hade ändringar som inte är incheckade | `git status --porcelain` |
+
+Värdena skrivs med `/usr/libexec/PlistBuddy` **(att verifiera på Macen)**. De ändrar inte signeringskravet, som bara bygger på paket-id och certifikat (10.1). Appens version visas som datum och kort versionsnummer, `version från 12 dec 2026 (a1b2c3d)`; `CFBundleShortVersionString` behålls som den är.
+
+### 10.8 Hur appen får veta att en nyare version finns
+
+**Vad det privata kodförrådet betyder.** En fråga från appen rakt till GitHub, utan inloggning, får svaret att förrådet inte finns. Appen kan alltså inte bara hämta en fil med versionsnumret. Någon inloggning måste finnas på varje dator, och det finns tre ställen att lägga den:
+
+| Alternativ | Vad användaren gör på varje dator | Bedömning |
+|---|---|---|
+| **Privat förråd, inloggning med `gh`** (valt) | Loggar in på GitHub i webbläsaren en gång under installationen, med en engångskod. | Inloggningen sparas i nyckelringen av `gh`. Appen har ingen egen hemlighet. |
+| Publikt förråd | Ingenting. Startraden blir en kort `curl`-rad. | Enklast, men koden och det här dokumentet blir läsbara för alla. Det är ägarens beslut och går inte säkert att ta tillbaka. |
+| Privat förråd, läsnyckel som kopieras till varje dator | Flyttar en nyckelfil till datorn (AirDrop eller USB) och håller reda på den. | Fler steg och en hemlighet att tappa bort. |
+
+Frågan är ställd till ägaren. Tills svaret kommer gäller det första alternativet. Väljer ägaren ett publikt förråd ändras bara startraden och punkt 6 i `installera.sh`, som då aldrig behöver göra något; kontrollen nedan är densamma.
+
+**Kontrollen.** Appen frågar inte GitHub själv. Den ber `git` i kodmappen göra det, och `git` använder den inloggning som `gh` har ställt in på datorn (`gh auth setup-git` skriver in `gh` med full sökväg som git:s inloggningshjälp, enligt källkoden):
+
+```
+/usr/bin/git -C <kodmapp> fetch --quiet origin main
+/usr/bin/git -C <kodmapp> rev-list --count <TScribeCommit>..origin/main
+/usr/bin/git -C <kodmapp> log -1 --format=%H%n%cI origin/main
+```
+
+- Ger den andra raden ett tal större än noll finns en nyare version. Den tredje radens svar sparas i `appTillgangligCommit` och `appTillgangligDatum` (9.3), och menyraden `Uppdatera TScribe (version från 14 dec)` visas.
+- Miljö: `GIT_TERMINAL_PROMPT=0`, så att `git` aldrig väntar på ett lösenord som ingen kan skriva in, och samma `PATH` som i 6.7.
+- **När:** tillsammans med whisper-kontrollen (6.7): 15 sekunder efter start, därefter en gång om dygnet, i bakgrunden, aldrig medan en inspelning pågår eller kön inte är tom. Tidsgräns 60 sekunder.
+- **Fel syns inte.** Inget nätverk, ingen inloggning, ingen kodmapp: en rad i `tscribe.log`, `appKontrollFel` sätts, och statusraden i inställningsfönstret (9.4) säger vad som är fel. Ingen ruta och ingen notis. Att skilja ”inte inloggad” från ”inget nätverk” görs på felutskriften från `git` **(att verifiera på Macen)**; går det inte att skilja dem visas den allmänna texten.
+- Ingen kontroll görs om `TScribeEgnaAndringar` är sant (utvecklingsdatorn mitt i ett arbete) eller om `kontrolleraUppdateringar` är falskt.
+- `/usr/bin/git` finns på varje dator som har byggt appen, eftersom kommandoradsverktygen krävs för bygget.
+
+### 10.9 Uppdatering från menyn
+
+Menyraden `Uppdatera TScribe (version från 14 dec)` gör samma sak som att köra kommandot igen. Den går att välja bara när ingen inspelning pågår, kön är tom och whisper inte uppdateras; annars är den grå med tillägget `– när inget pågår` (7.2).
+
+En app kan inte byta ut sig själv medan den kör. Därför startar den skriptet som en egen process och låter skriptet göra bytet:
+
+1. Appen startar `/bin/bash <kodmapp>/skript/installera.sh --fran-appen` med `Process`. **Utdata går till filen `~/Library/Logs/TScribe/uppdatering.log`, inte till ett rör.** Ett rör skulle brytas när appen avslutas, och skriptet skulle dö mitt i bytet.
+2. Menyn visar `Uppdaterar TScribe – appen startar om när det är klart`. Appen fungerar som vanligt medan den nya versionen hämtas och byggs, ett par minuter.
+3. Skriptet hämtar koden och kör `bygg.sh --forsiktigt`.
+4. `bygg.sh --forsiktigt` bygger och signerar den nya appen i kodmappen. **Först när det har lyckats** rörs den installerade appen. Misslyckas bygget körs den gamla versionen vidare, orörd.
+5. Strax före bytet läser skriptet filen `upptagen` (9.2; i provläge den fil som appen pekar ut med miljövariabeln `TSCRIBE_UPPTAGEN`). Pågår en inspelning eller en transkribering avbryts bytet med avslutskod 3, och den färdigbyggda appen ligger kvar i kodmappen.
+6. Annars: den nya appen kopieras till `/Applications/TScribe.app.ny`, den gamla appen avslutas (`pkill -x TScribe`, och skriptet väntar tills processen är borta, högst 10 sekunder), mapparna byter plats och den nya appen startas med `open`.
+7. Den nya appen ser vid start att `TScribeCommit` skiljer sig från `senastKordCommit` och skickar notisen `TScribe är uppdaterad` (avsnitt 8). Första gången på en dator, när `senastKordCommit` saknas, skickas ingen notis.
+
+Det som ändras i `bygg.sh` jämfört med 10.3: stämplingen i 10.7 (steg 17), och flaggan `--forsiktigt` med punkt 5 och 6 ovan (steg 18). Utan flaggan gör skriptet som förut, så den lokala sessionens arbetssätt ändras inte.
+
+**En inspelning eller transkribering som pågår:**
+
+- *När raden väljs:* den går inte att välja.
+- *Som startar medan den nya versionen byggs:* inspelningen får starta. Den får aldrig vänta på en uppdatering. Bytet skjuts då upp (punkt 5), appen får avslutskod 3 från skriptet och skickar notisen `Uppdateringen av TScribe väntar`. Menyraden finns kvar, och nästa försök går fort eftersom det mesta redan är byggt.
+- *Luckan mellan kontrollen i punkt 5 och avslutet i punkt 6* är någon sekund. Startar en inspelning just då avbryts den, och ljudet fram till dess finns kvar som en avbruten inspelning (3.4). Det godtas som känd begränsning.
+
+Appen får skriptets avslutskod bara när bytet *inte* blev av; annars är appen redan avslutad. Koderna 3–6 och övriga översätts till texterna i avsnitt 11.
+
+Att skriptet lever vidare när appen som startade det avslutas, och att `codesign` får använda nyckeln utan ny fråga när det startas från appen och inte från Terminal, är **att verifiera på Macen** (steg 18).
+
+### 10.10 Behörigheten: en gång per dator, och den överlever uppdateringar
+
+- Inspelningsbehörigheten hör till datorn. Den ges en gång på varje dator, första gången **Spela in** väljs där (10.5). Den går inte att ta med från en annan dator.
+- Den överlever uppdateringar av samma skäl som den överlever ombyggnader (10.1): varje bygge på datorn signeras med datorns eget certifikat, så signeringskravet är detsamma. Det gäller både uppdatering från menyn och omkörning av kommandot.
+- Den överlever inte att certifikatet tas bort ur nyckelringen eller att datorn installeras om. Då skapar `installera.sh` ett nytt certifikat, och frågan kommer en gång till.
+- Frågan om notiser är också en per dator.
+- På macOS 15 och senare kommer systemets återkommande påminnelse (2.1) på varje dator för sig.
+
+Prövas automatiskt av fallen `ombyggd` och `sjalvuppdatering` (14.3), och av ägaren på den andra datorn i steg 20.
+
+### 10.11 README
+
+`README.md` i kodförrådets rot är det en människa följer på den andra datorn. Den läses på github.com, inloggad. Texten, ordagrant:
+
+````markdown
+# TScribe
+
+TScribe är en app i menyraden på Mac. Den spelar in ljudet från webbläsaren och gör text av det, lokalt på datorn.
+
+## Installera på en ny dator
+
+Du behöver: en Mac med Apple Silicon (M1 eller senare) och macOS 14 eller senare, ett konto på datorn som får administrera den, ditt GitHub-konto, cirka 10 GB ledigt utrymme och ungefär en halvtimme.
+
+1. Öppna Terminal (cmd-mellanslag, skriv Terminal, tryck Retur).
+2. Klistra in hela raden nedan och tryck Retur.
+
+   ```
+   /bin/bash -c 'set -e; [ "$(uname -m)" = arm64 ] || { echo "TScribe kräver en Mac med Apple Silicon."; exit 1; }; K="$HOME/Library/Application Support/TScribe/Kod"; if [ ! -d "$K/.git" ]; then [ -x /opt/homebrew/bin/brew ] || /bin/bash -c "$(curl -fsSL https://raw.githubusercontent.com/Homebrew/install/HEAD/install.sh)"; eval "$(/opt/homebrew/bin/brew shellenv)"; command -v gh >/dev/null || brew install gh; gh auth status --hostname github.com >/dev/null 2>&1 || gh auth login --hostname github.com --git-protocol https --web; mkdir -p "$(dirname "$K")"; gh repo clone EQEJohan/TScribe "$K"; fi; exec /bin/bash "$K/skript/installera.sh"'
+   ```
+
+3. Svara på det som kommandot frågar om:
+   - **Datorns lösenord**, när Homebrew installeras. Inget syns medan du skriver. Tryck Retur när Homebrew ber dig bekräfta.
+   - **Inloggning på GitHub.** Terminal visar en kod på åtta tecken. Tryck Retur, logga in på GitHub i webbläsaren som öppnas, skriv in koden och godkänn.
+   - **Nyckelringen** kan fråga om codesign får använda nyckeln TScribe Signering. Skriv datorns lösenord och välj Tillåt alltid.
+4. När Terminal skriver `TScribe är installerad.` finns en vågformsikon i menyraden.
+5. Välj **Hämta språkmodellen för svenska** i menyn. Det är 3,1 GB och görs en gång per dator.
+6. Starta något med ljud i Safari och välj **Spela in från Safari**. macOS frågar en gång om TScribe får spela in skärm och systemljud: öppna Systeminställningar när frågan kommer, slå på TScribe och starta om appen. macOS frågar också en gång om notiser: tillåt dem.
+
+Om något avbryts: kör raden igen. Den hoppar över det som redan är gjort och rör aldrig dina transkript, ordlistor eller inställningar.
+
+## Uppdatera
+
+- **Appen.** När en ny version finns visas **Uppdatera TScribe** i menyn. Välj den när du inte spelar in. Appen byggs om på datorn och startar om av sig själv efter ett par minuter. Det går lika bra att köra raden ovan igen.
+- **whisper.** När Homebrew har en nyare version visas **Uppdatera whisper** i menyn. Välj den när du inte spelar in.
+
+Behörigheten att spela in behöver inte ges på nytt efter en uppdatering.
+
+## Bra att veta
+
+- Transkript, ordlistor, inställningar och språkmodeller finns på varje dator för sig. Ingenting synkas mellan datorerna.
+- Ta inte bort certifikatet TScribe Signering i Nyckelhanterare. Då frågar macOS om inspelningsbehörigheten igen efter nästa uppdatering.
+- Inställningar… i menyn visar vilken version av appen och av whisper som är installerad, och när appen senast kunde söka efter uppdateringar.
+- Hur appen är byggd står i `docs/design.md`.
+````
+
+Raden i README och raden i 10.6 ska vara teckenlika; `InstallationTest` (14.2) jämför dem.
+
 ## 11. Felfall
 
 Fel som kräver ett beslut visas som en varningsruta (`NSAlert`). Fel som inträffar när användaren inte tittar kommer som notis.
@@ -646,6 +988,18 @@ Fel som kräver ett beslut visas som en varningsruta (`NSAlert`). Fel som inträ
 | Ompackningen till m4a misslyckas | Exporten ger fel, eller längden stämmer inte | `inspelning.mov` behålls och används som källa för omvandlingen till 16 kHz. Transkriberingen fortsätter. Felet loggas. | (ingen text; mappen innehåller då `inspelning.mov` i stället för `ljud.m4a`) |
 | Inspelningen är tyst | Tystnadsvakten (2.5) | Fortsätter spela in. Menyrad och notis. | Se avsnitt 7.2 och 8 |
 | Appen tvångsavslutas | Mapp med `inspelning.mov` hittas vid nästa start | Notis och menyrad. | Se avsnitt 8 |
+| Kontrollen av whisper-version misslyckas | `brew outdated` ger fel, svarar inte inom 120 sekunder eller ger ett svar som inte går att tolka; eller `brew` saknas | Loggar. Behåller det som senast var känt. Försöker igen om en timme. | (ingen text; statusrad 5 i 9.4 visar när kontrollen senast lyckades) |
+| `brew upgrade` misslyckas | Avslutskod skild från 0, tidsgränsen 20 minuter, eller samma version installerad efteråt | Kör kontrollen i 6.7 på det som nu är installerat. Går den igenom används det som förut. Notis. Menyraden `Uppdatera whisper` finns kvar. | `whisper kunde inte uppdateras` / `Version 1.8.2 används som förut. Klicka för att se loggen.` |
+| Ny whisper klarar inte kontrollen, den gamla gör det | Kontrollen i 6.7 | Använder den gamla versionen (`whisperReserv`). Notis. | `whisper 1.8.3 fungerar inte med TScribe` / `TScribe använder version 1.8.2 tills vidare. Du behöver inte göra något.` |
+| Ingen whisper klarar kontrollen | Kontrollen i 6.7, på den nya och den gamla versionen | Varningsruta. Grå varningsrad i menyn. Inspelning fungerar som vanligt. Jobb i kön misslyckas som raden `whisper-cli misslyckas`, och ljudet sparas. Kontrollen görs om vid varje start, vid varje daglig kontroll och från inställningsfönstret. | `whisper fungerar inte efter uppdateringen.` / `Du kan spela in som vanligt och ljudet sparas, men det går inte att transkribera förrän whisper fungerar igen. Öppna Terminal och kör: brew reinstall whisper-cpp. Hjälper inte det: vänta på nästa version, som TScribe erbjuder i menyn.` Knappar: `Kopiera kommandot` · `Öppna loggen` · `OK` |
+| Uppdatering av whisper väljs när något pågår | Tillståndet | Raden går inte att välja. I provläge: felkoden `upptagen`. | (menyraden med tillägget `– när inget pågår`) |
+| Kontrollen av appens version misslyckas | `git fetch` ger fel eller svarar inte inom 60 sekunder; kodmappen saknas | Loggar och sätter `appKontrollFel`. Försöker igen om en timme. | (ingen text utom statusrad 6 i 9.4) |
+| Uppdateringen av appen: bygget misslyckas | `installera.sh --fran-appen` ger en annan avslutskod än 0 och 3–6 | Den gamla versionen körs vidare, orörd. Notis. Menyraden finns kvar. | `TScribe kunde inte uppdateras` / `Den gamla versionen körs vidare. Klicka för att se loggen.` |
+| Uppdateringen av appen: något pågick vid bytet | Avslutskod 3 | Inget byts. Notis. Menyraden finns kvar. | `Uppdateringen av TScribe väntar` / `En inspelning eller transkribering pågick när den nya versionen var färdigbyggd. Välj Uppdatera TScribe igen när den är klar.` |
+| Uppdateringen av appen: egna ändringar i kodmappen | Avslutskod 4 | Inget byts. Notis. | `TScribe kunde inte uppdateras` / `Kodmappen har egna ändringar. Uppdatera för hand i Terminal.` |
+| Uppdateringen av appen: något saknas på datorn | Avslutskod 5 | Inget byts. Notis. | `TScribe kunde inte uppdateras` / `Något som behövs för att bygga appen saknas på den här datorn. Kör installationskommandot i Terminal igen.` |
+| Uppdateringen av appen: koden kunde inte hämtas | Avslutskod 6 | Inget byts. Notis. | `TScribe kunde inte uppdateras` / `Koden kunde inte hämtas. Kontrollera nätverket. Hjälper inte det: kör installationskommandot i Terminal igen, så loggas datorn in på GitHub på nytt.` |
+| Installationskommandot körs medan appen är upptagen | Filen `upptagen` med ett levande process-id | Skriptet stannar med avslutskod 3 och rör ingenting. | (i Terminal) `TScribe spelar in eller transkriberar. Vänta tills det är klart och kör kommandot igen.` |
 | Macen somnar ändå (locket stängs) | Går inte att upptäcka säkert | Strömmen fortsätter eller avbryts när Macen vaknar **(att verifiera på Macen)**. Avbryts den gäller raden om att webbläsaren avslutas, med texten `Inspelningen avbröts. Ljudet fram till dess är sparat.` | |
 
 ## 12. Kodens uppdelning
@@ -654,8 +1008,10 @@ Fel som kräver ett beslut visas som en varningsruta (`NSAlert`). Fel som inträ
 Package.swift
 Resurser/Info.plist
 Resurser/Spelare-Info.plist
+README.md                       (texten i 10.11)
 skript/bygg.sh
 skript/skapa-certifikat.sh
+skript/installera.sh            (10.6)
 skript/kedjeprov.sh
 Sources/
   TScribeKarna/                 ← allt utan gränssnitt och utan fångst; prövas med swift test
@@ -670,6 +1026,12 @@ Sources/
     Transkriberare.swift        (Process, logg, förlopp)
     Transkriberingsko.swift     (ett jobb i taget, i tur och ordning)
     Textjamforelse.swift        (normalisering och andel felaktiga ord, för testerna)
+    Underhallsregler.swift      (när en kontroll ska göras, när en uppdatering får startas, menyradernas texter)
+    Brew.swift                  (anropen till brew, tolkning av svaren)
+    WhisperKontroll.swift       (kontrollen i 6.7: flaggorna i hjälptexten, provkörningen, utfallen)
+    WhisperUppdatering.swift    (brew upgrade, reservversionen, städning)
+    Appversion.swift            (läser Info.plist-nycklarna i 10.7, anropen till git, tolkning av svaren)
+    Upptagenmarkering.swift     (filen upptagen: skriva, ta bort, läsa)
   TScribe/                      ← appen
     TScribeApp.swift            (@main, MenuBarExtra, Settings)
     Apptillstand.swift          (ObservableObject: inspelningens läge och kön)
@@ -681,9 +1043,11 @@ Sources/
     Notiser.swift
     Vakenhet.swift
     Provlage.swift              (startargument, URL-kommandon, tillståndsfil; avsnitt 14.3)
+    Underhall.swift             (timern, de två kontrollerna, start av uppdateringarna; kopplar kärnans delar till Apptillstand)
   TScribeSkrivprov/             ← hjälpprogram för testet av kraschtålighet (14.2)
   TScribeSpelare/               ← liten spelarapp för kedjeprovet (14.3)
 Tests/TScribeKarnaTests/
+Tests/Hjalpskript/              ← låtsat brew och låtsade whisper-cli för testerna (14.2, 14.3)
 ```
 
 Inspelning och transkribering är skilda objekt som inte känner till varandra; `Apptillstand` kopplar ihop dem och äger kön (7.2). Bygg dem så från början, även om kön och den samtidiga inspelningen slås på först i steg 14. Allt som går att pröva utan fångst ligger i `TScribeKarna`, så att testerna på nivå 1 når det.
@@ -697,7 +1061,12 @@ Ingår inte i första versionen:
 - Putsning med språkmodell, eller jämförelse av siffror mot rapporten.
 - Uppladdning till sajten.
 - Att dra en befintlig ljudfil till ikonen.
-- Notarisering och installationspaket.
+- Notarisering och installationspaket. Appen sprids till ägarens egna datorer genom att varje dator bygger den (10.6); det ingår. Den går inte att ge till någon som inte har tillgång till kodförrådet.
+- Synkning av transkript, ordlistor, inställningar eller modeller mellan datorerna.
+- Intel-Macar och macOS äldre än 14.
+- Uppdatering utan att du väljer det. Appen visar att en uppdatering finns; den installerar aldrig något själv, varken av appen eller av whisper.
+- Automatiskt byte av modellfiler. KB-Whisper och large-v3 hämtas en gång och ligger kvar tills du tar bort dem.
+- Att gå tillbaka till en äldre version av appen från menyn.
 - Automatisk språkdetektering.
 - Flera inspelningar samtidigt, och flera transkriberingar samtidigt. En inspelning och en transkribering kan pågå samtidigt; övriga transkriberingar väntar i kö.
 - En kö som överlever att appen avslutas. Jobb som inte är klara blir avbrutna inspelningar.
@@ -712,6 +1081,14 @@ Kända begränsningar:
 - På macOS 15 och senare kan systemet med jämna mellanrum be dig bekräfta att TScribe får spela in **(att verifiera på Macen)**. Ägaren har godtagit det.
 - En transkribering som körs medan en inspelning pågår kan gå långsammare, och en inspelning som görs under en transkribering prövas särskilt för hack i ljudet (steg 14).
 - En flik som är tystad i Safari ger en tyst inspelning. Tystnadsvakten varnar efter 20 sekunder.
+- Varje dator bygger appen själv. Första installationen tar omkring en halvtimme och kräver kommandoradsverktygen, Homebrew, ett konto som får administrera datorn och cirka 10 GB.
+- Så länge kodförrådet är privat måste varje dator vara inloggad på GitHub. Försvinner inloggningen slutar appen i tysthet att hitta nya versioner; det syns bara i inställningsfönstret.
+- Inspelningsbehörigheten och notisfrågan ges en gång per dator. Tas certifikatet `TScribe Signering` bort ur nyckelringen kommer behörighetsfrågan tillbaka efter nästa uppdatering.
+- En ny version syns bara som en rad i menyn. Ingen notis skickas, och ikonen ändras inte.
+- Startar en inspelning i samma sekund som appen byts vid en uppdatering avbryts den; ljudet fram till dess finns kvar (10.9).
+- `Uppdatera whisper` låter Homebrew uppdatera även de paket whisper-cpp bygger på. Går den nya versionen inte att använda faller appen tillbaka på den gamla om den går att köra **(att verifiera på Macen)**; annars går det inte att transkribera förrän whisper är lagat.
+- Appen kan inte hindra att whisper byts utanför appen, till exempel av `brew upgrade` i Terminal mitt under en transkribering. Den upptäcker bytet efteråt och kontrollerar den nya versionen (6.7).
+- Kontrollen av whisper prövar flaggorna och en kort körning, inte textens kvalitet och inte formen på förloppsraderna. Ändras förloppsraderna i en ny version visar menyn `Transkriberar …` utan procenttal.
 
 ## 14. Tester
 
@@ -749,6 +1126,13 @@ Körs med `swift test`. Testerna skrivs med Swift Testing (`import Testing`). By
 | `OmvandlingTest` | **Omvandlingen till 16 kHz mono** | `ljud.m4a` omvandlas. Resultatet läses med `AVAudioFile`: 16 000 Hz, en kanal, 16 bitars heltal, samma längd (±1 sekund). Ljudet får inte vara tyst (effektivvärde över −40 dBFS). |
 | `TranskriberingTest` | **whisper ger väntad text på ett känt klipp** | `klipp-sv.aiff` omvandlas och körs genom `Transkriberare` med den svenska modellen. `transkript.txt` jämförs med facit (högst 0,15 felaktiga ord). `transkript.srt` ska ha minst ett avsnitt med tider i stigande ordning. Samma sak för engelska om den modellen är hämtad. |
 | `ModellkontrollTest` | Kontrollen av en hämtad fil: fel storlek och fel inledning avvisas | Små påhittade filer; ingen hämtning över nätet |
+| `UnderhallsreglerTest` | När en kontroll ska göras (24 timmar efter en lyckad, en timme efter en misslyckad, aldrig under inspelning eller med jobb i kön, aldrig när `kontrolleraUppdateringar` är falskt); när en uppdatering får startas; menyradernas texter i varje läge | Rena funktioner: tillstånd och klockslag in, beslut och text ut |
+| `BrewTest` | Tolkningen av svaren från `brew`: nyare version finns, tom lista, låst formel, svar som inte går att tolka; raden från `brew list --versions` med en version, med flera och tom | Rena funktioner mot sparade exempelsvar |
+| `WhisperKontrollTest` | **Kontrollen av flaggorna i 6.7** | Hjälptexten ur `cli.cpp` ligger sparad som testdata. Hel text: godkänd. Utan raden för `--carry-initial-prompt`: godkänd med anmärkning. Utan raden för `--output-srt`: underkänd. Utdata med `error: unknown argument` och avslutskod 0: underkänd. Därtill tabellen över utfall i 6.7 som ren funktion. |
+| `WhisperUppdateringTest` | **Gången i 6.7 från början till slut** | Körs mot ett låtsat `brew` och låtsade `whisper-cli` i `Tests/Hjalpskript/` (skalskript som svarar som de riktiga och skriver upp vilka anrop de fick). Fallen: lyckad uppgradering städar och tömmer `whisperReserv`; uppgradering med avslutskod 1 lämnar allt som det var; samma version efteråt räknas som fel; ny version utan `--output-srt` med den gamla kvar sätter `whisperReserv` och städar inte; ingen version fungerar ger underkänt. `whisperKontrollBehovs` är sant under gången och falskt efteråt. |
+| `AppversionTest` | Kontrollen i 10.8 | Testet skapar ett tomt förråd och en klon av det i en tillfällig mapp. Ingen ny version: noll. En ny incheckning i ursprunget: en nyare version med rätt datum. Kodmappen borta: `kodmappSaknas`. Ursprunget oåtkomligt: `annat`, inom tidsgränsen och utan att något väntar på inmatning. |
+| `UpptagenmarkeringTest` | Filen `upptagen` skrivs och tas bort; ett process-id som inte lever räknas som ledigt | Tillfällig mapp |
+| `InstallationTest` | `installera.sh` och startraden | `bash -n` godtar skriptet och startraden. Startraden i `README.md` och i 10.6 är teckenlika. `installera.sh --torrkorning` i kodmappen ger en rad per punkt och avslutskod 0. |
 
 - `TranskriberingTest` hoppas över, och säger det tydligt, om `whisper-cli` eller modellfilen saknas. Före byggsteg 8 är det väntat.
 - Hela nivå 1 tar under en minut utan `TranskriberingTest` och ett par minuter med (modellen ska läsas in).
@@ -770,6 +1154,9 @@ open "tscribe://stoppa?namn=Kedjeprov&bolag=Provbolaget&ordlista=…&sprak=sv"
 open "tscribe://transkribera-avbruten?namn=Kedjeprov"
 open "tscribe://hamta-modell?sprak=sv"
 open "tscribe://avbryt"            # avbryter det jobb som körs; avbryt?alla=1 tömmer också kön
+open "tscribe://kontrollera?vad=whisper"    # eller vad=app; gör kontrollen i 6.7 respektive 10.8 nu
+open "tscribe://uppdatera-whisper"
+open "tscribe://uppdatera-app"
 open "tscribe://avsluta"
 ```
 
@@ -787,6 +1174,8 @@ I provläge gäller dessutom:
 - Allt som appen skriver hamnar under `--rot`: `<rot>/Transkriberingar/`, `<rot>/ordlistor.json` och `<rot>/tillstand.json`. Ägarens riktiga mappar och ordlistor rörs inte. Modellerna läses från den vanliga platsen.
 - Inga dialoger och inga varningsrutor visas. Det som dialogen skulle ha frågat om kommer med i URL:en. Fel skrivs till tillståndsfilen.
 - Appen **ber aldrig om behörighet**. Den anropar bara `CGPreflightScreenCaptureAccess()`. Saknas behörigheten blir tillståndet `fel` med koden `behorighetSaknas`. Så visar provet, utan att någon tittar, om frågan skulle ha kommit tillbaka.
+- De dagliga kontrollerna (6.7 och 10.8) görs inte av sig själva. De görs bara på kommandot `kontrollera`, så att proven inte beror på nätverket eller på vad Homebrew råkar ha den dagen. Undantaget är startargumentet `--kontroller`, som slår på dem för fallet `whisper-koll`.
+- Inställningarna `brewSokvag`, `whisperSokvag` och `kodmapp` sätts i provläge på samma sätt som `whisperSokvag` i fallet `fel`, och pekar då på de låtsade programmen i `Tests/Hjalpskript/` eller på en tillfällig kodmapp. Filen `upptagen` ligger under `--rot`.
 - Efter varje övergång skrivs `tillstand.json`, som skriptet läser tills väntat läge nås eller tiden går ut:
 
 ```json
@@ -796,11 +1185,16 @@ I provläge gäller dessutom:
   "ko": [ { "mapp": "<sökväg>", "steg": "vantar | hamtarModell | forbereder | transkriberar" } ],
   "klara": [ "<sökväg till transkript.txt>" ],
   "fel": "<kod eller null>",
-  "senastKlar": "<sökväg till transkript.txt eller null>"
+  "senastKlar": "<sökväg till transkript.txt eller null>",
+  "whisper": { "installerad": "1.8.2", "tillganglig": "1.8.3 eller null",
+               "steg": "null | uppdaterar | kontrollerar",
+               "kontroll": "null | godkand | godkandUtanCarry | reserv | underkand" },
+  "app": { "commit": "<TScribeCommit>", "tillganglig": "<commit eller null>",
+           "steg": "null | uppdaterar" }
 }
 ```
 
-`redo` betyder att ingen inspelning pågår och att kön är tom. Fälten `ko` och `klara` läggs till i steg 14; före det är kön högst ett jobb lång.
+`redo` betyder att ingen inspelning pågår och att kön är tom. Fälten `ko` och `klara` läggs till i steg 14; före det är kön högst ett jobb lång. Fältet `app` läggs till i steg 18 och `whisper` i steg 19. En uppdatering som pågår ändrar inte `tillstand`; den syns i `steg`.
 
 **Vad skriptet gör.** Varje fall kan köras för sig: `skript/kedjeprov.sh <fall>`. Utan argument körs alla.
 
@@ -815,9 +1209,18 @@ I provläge gäller dessutom:
 | `avbryt-i-ko` | Som `samtidigt`, men skicka `avbryt` när B har lagts i kön och A ännu körs. Därefter en omgång till där `avbryt?alla=1` skickas i samma läge. | Första omgången: A har `ljud.m4a` men inga transkriptfiler, B blir klar. Andra omgången: ingen av dem har transkriptfiler, båda har `ljud.m4a`, och tillståndet blir `redo`. |
 | `fel` | `spela-in` med ett paket-id som inte är igång. `stoppa` med `whisperSokvag` satt till ett skript som ger avslutskod 1. | Tillståndet blir `fel` med koden `appenArInteIgang` respektive `whisperMisslyckades`. I det andra fallet finns `ljud.m4a` kvar. |
 
+Fallen nedan hör till revision 3 (steg 17–19). De körs inte när skriptet startas utan argument, eftersom de bygger om eller byter den installerade appen eller tar flera minuter; de körs med sitt namn, eller alla med `skript/kedjeprov.sh underhall`.
+
+| Fall | Gång | Godkänt när |
+|---|---|---|
+| `installera-igen` | Anteckna signeringskravet, antalet certifikat med namnet `TScribe Signering`, kontrollsummor för `ordlistor.json` och inställningsfilen och en lista över `~/Transkriberingar/`. Kör `skript/installera.sh` två gånger. Starta därefter appen i provläge, `spela-in`, och kör skriptet en tredje gång. `stoppa`. | Efter de två första: allt det antecknade är oförändrat, och `TScribeCommit` i den installerade appens Info.plist är kodmappens `HEAD`. Den tredje ger avslutskod 3, appen har samma process-id som före, och inspelningen blir klar som i `hel`. |
+| `sjalvuppdatering` | 1. Gör en bar kopia av kodförrådet i en tillfällig mapp och en klon av kopian; bygg och installera från klonen. 2. Lägg en tom incheckning i kopian. 3. Starta appen i provläge, `kontrollera?vad=app`. 4. `spela-in`, `uppdatera-app`, `stoppa`, vänta på `redo`. 5. `uppdatera-app`; medan `app.steg` är `uppdaterar`: `spela-in`; vänta tills `app.steg` är tomt; `stoppa`, vänta på `redo`. 6. `uppdatera-app` och vänta tills TScribe har ett nytt process-id. 7. Kör `hel`. 8. Bygg om från den riktiga kodmappen med `bygg.sh`, så att allt är som före provet. | 3: `app.tillganglig` är den nya incheckningen. 4: `fel` är `upptagen` och ingen uppdatering startade. 5: `fel` är `uppdateringUppskjuten`, appen har samma process-id, och inspelningen blev klar. 6: den installerade appens `TScribeCommit` är den nya incheckningen, signeringskravet är ordagrant detsamma som före, och `uppdatering.log` finns. 7: `hel` går igenom utan `behorighetSaknas`. |
+| `whisper-koll` | Låtsat `brew`. (a) Det svarar efter 30 sekunder att version 9.9.9 finns; starta appen med `--kontroller`. (b) Det ger avslutskod 1, som utan nätverk; `kontrollera?vad=whisper`. (c) Det svarar med skräp; `kontrollera?vad=whisper`. | (a) `redo` nås inom 5 sekunder efter start, alltså utan att vänta på kontrollen, och inom en minut är `whisper.tillganglig` `9.9.9`. (b) och (c): `whisper.tillganglig` är oförändrad, `fel` är tomt, och `tscribe.log` har en rad om försöket. |
+| `whisper-uppdatering` | Låtsat `brew`, vars `upgrade` byter vilken `whisper-cli` som räknas som installerad. (a) Bytet går till ett skal runt den riktiga `whisper-cli`. (b) Till en vars hjälptext saknar `--output-srt`; den gamla finns kvar. (c) Som (b), men den gamla är borta. (d) `upgrade` ger avslutskod 1. (e) `uppdatera-whisper` under en inspelning. (f) `upgrade` sover 20 sekunder; under tiden `spela-in` och `stoppa`. | (a) `whisper.kontroll` är `godkand`, `whisperReserv` är tom, och `cleanup` anropades. (b) `reserv`; `whisperReserv` pekar på den gamla; `hel` går igenom efteråt. (c) `underkand`; `hel` ger `whisperMisslyckades` och `ljud.m4a` finns kvar. (d) `fel` är `whisperUppdateringMisslyckades` och `whisper.kontroll` är `godkand`. (e) `fel` är `upptagen`, och `upgrade` anropades aldrig. (f) Inspelningen startade genast; jobbet stod som `vantar` tills `whisper.steg` var tomt, och blev sedan klart med rätt text. |
+
 Skriptet skriver en rad per fall (`GODKÄNT` eller `UNDERKÄNT` och varför) och ger avslutskod 0 bara om alla gick igenom. Hela provet tar några minuter.
 
-Provläget prövar inte det som bara finns i gränssnittet: menyn, dialogen, varningsrutorna, notisernas klick och själva behörighetsfrågan.
+Provläget prövar inte det som bara finns i gränssnittet: menyn, dialogen, varningsrutorna, notisernas klick och själva behörighetsfrågan. Det prövar inte heller startraden på en ny Mac, det riktiga `brew upgrade` eller inloggningen på GitHub; de hör till nivå 3.
 
 ### 14.4 Nivå 3 – det som förblir manuellt
 
@@ -827,6 +1230,9 @@ Provläget prövar inte det som bara finns i gränssnittet: menyn, dialogen, var
 - Att mikrofonen inte kommer med (prata under en inspelning).
 - Menyns utseende, den röda pricken, dialogens fält och texter, varningsrutornas texter, klick på en notis.
 - Hur ett stängt lock och en tystad flik beter sig.
+- **Installationen på en andra dator, efter README och inget annat** (steg 20): startraden på en Mac som saknar allt, inloggningen på GitHub, behörighetsfrågan en gång, och att den inte kommer tillbaka efter en uppdatering från menyn.
+- En riktig uppdatering av whisper, nästa gång Homebrew faktiskt har en nyare version. Den går inte att framkalla; utfallet antecknas i 6.7 när det har hänt.
+- Menyraderna och statusraderna för uppdateringar, och notisernas texter.
 
 ### 14.5 GitHub Actions
 
@@ -842,6 +1248,8 @@ Kontinuerlig integration är valfri och stegen vilar inte på den. Enligt uppgif
 - *Automatiskt test* – vad sessionen kör själv. Steget är inte klart förrän det går igenom, tillsammans med alla tidigare stegs tester.
 - *Manuellt prov* – det ägaren ser efter, när något sådant finns. Hålls kort.
 - *Ägaren behövs för* – klick, lösenord och annat som sessionen inte kan göra.
+
+**Ändrat i revision 3.** Steg 0–14, extrasteg A och steg 16 är oförändrade. Steg 15 har fått en mening. Steg 17–20 är nya och byggs i nummerordning efter steg 16; de ändrar ingenting i det som steg 16 prövar. `skript/bygg.sh` ändras i steg 17 och 18.
 
 Varje steg byggs med `skript/bygg.sh`. Punkter märkta att verifiera på Macen i avsnitten ovan hör till det steg där de nämns; skriv in utfallet i det här dokumentet och checka in ändringen tillsammans med stegets kod.
 
@@ -1051,7 +1459,7 @@ Manuellt prov:
 
 ### Steg 15 – Felfall
 
-Bygg: alla rader i avsnitt 11 som inte redan finns.
+Bygg: alla rader i avsnitt 11 som inte redan finns. Raderna om uppdatering av whisper och av appen och om installationskommandot hör inte hit; de byggs i steg 17–19. *(Meningen är tillagd i revision 3.)*
 
 Automatiskt test:
 
@@ -1094,3 +1502,78 @@ Manuellt prov, av ägaren. Terminalen är stängd under prov 1.
 4. **En avbruten inspelning, där appen tvångsavslutas, går att spela upp och transkribera fram till avbrottet.** Redan prövat automatiskt av `dodad`. Ägaren gör det en gång på riktigt: spela in tio minuter från Safari, tvångsavsluta appen från Aktivitetskontroll, öppna `inspelning.mov` i QuickTime Player, starta appen och välj Transkribera avbruten inspelning. Ljudet går att spela, och texten täcker tiden fram till högst några sekunder före avbrottet.
 
 Ägaren behövs för: alla fyra.
+
+### Steg 17 – Installation med ett kommando, och README *(nytt i revision 3)*
+
+Bygg: `skript/installera.sh` enligt 10.6, med `--fran-appen` och `--torrkorning`. `bygg.sh` stämplar Info.plist enligt 10.7. `Appversion` läser stämplarna. `Upptagenmarkering`: appen skriver filen `upptagen` när en inspelning startar eller ett jobb läggs i kön och tar bort den när inget pågår och vid avslut. `README.md` med texten i 10.11. Statusrad 6 i inställningsfönstret, tills vidare bara med versionen.
+
+Automatiskt test:
+
+- Nivå 1: `InstallationTest`, `UpptagenmarkeringTest`.
+- Nivå 2: `installera-igen`. Efter `bygg.sh`: `plutil -p /Applications/TScribe.app/Contents/Info.plist` visar de fyra nycklarna i 10.7, och `TScribeCommit` är lika med `git rev-parse HEAD`. `ombyggd` går fortfarande igenom, vilket visar att stämplarna inte ändrar signeringskravet.
+
+Anteckna i 10.6 vad punkt 6 gjorde på den här datorn: om `git ls-remote origin` redan fungerade eller om inloggning med `gh` behövdes.
+
+Manuellt prov: läs README från början till slut som om du satt vid den andra datorn. Inställningsfönstret visar versionen med datum och kort nummer.
+
+Ägaren behövs för: att läsa README. Inloggning på GitHub i webbläsaren, om punkt 6 behöver den på den här datorn. Svaret på frågan om kodförrådet ska vara privat eller publikt (10.8) behövs inte för att bygga steget.
+
+### Steg 18 – Appen hittar och installerar sin egen uppdatering *(nytt i revision 3)*
+
+Bygg: `Underhallsregler`; `Underhall` med timern; anropen till `git` i `Appversion` (10.8); underhållsdelen i menyn med raderna för appen (7.2); `bygg.sh --forsiktigt` (10.9); starten av `installera.sh --fran-appen` med utdata till fil; notiserna `TScribe är uppdaterad`, `Uppdateringen av TScribe väntar` och `TScribe kunde inte uppdateras` (avsnitt 8); raderna om appens uppdatering i avsnitt 11; frågan vid Avsluta (7.4); statusrad 6 i sin helhet och knappen `Sök efter uppdateringar nu` (9.4). Provlägets `kontrollera?vad=app` och `uppdatera-app`; fältet `app` i tillståndsfilen.
+
+Automatiskt test:
+
+- Nivå 1: `UnderhallsreglerTest`, `AppversionTest`.
+- Nivå 2: `sjalvuppdatering`. Det besvarar också de två punkterna att verifiera i 10.9: att skriptet lever vidare när appen avslutas, och att `codesign` inte frågar på nytt.
+
+Anteckna hur felutskriften från `git fetch` ser ut utan nätverk (pröva med `https_proxy=http://127.0.0.1:9`) och rätta 10.8 om de två felen inte går att skilja åt.
+
+Manuellt prov. Sessionen bygger och installerar appen, och skjuter därefter upp en liten incheckning till `main` (till exempel dokumentets anteckningar för steget).
+
+1. Öppna Inställningar… och välj `Sök efter uppdateringar nu`. Statusraden säger att en version finns, och menyn har raden `Uppdatera TScribe (version från …)`.
+2. Starta en inspelning: raden är grå med tillägget `– när inget pågår`. Stoppa inspelningen och vänta tills transkriberingen är klar.
+3. Välj raden. Menyn visar `Uppdaterar TScribe – appen startar om när det är klart`. Efter ett par minuter försvinner ikonen och kommer tillbaka, och notisen `TScribe är uppdaterad` visas.
+4. Spela in en minut från Safari: ingen fråga om inspelningsbehörighet visas.
+
+Ägaren behövs för: de fyra proven. Nyckelringen kan fråga en gång när `codesign` för första gången körs från appen; välj Tillåt alltid och anteckna att frågan kom.
+
+### Steg 19 – whisper hålls aktuell *(nytt i revision 3)*
+
+Bygg: `Brew`, `WhisperKontroll`, `WhisperUppdatering` (6.7); de låtsade programmen i `Tests/Hjalpskript/`; raderna för whisper i menyns underhållsdel och raden `Väntar på att whisper uppdateras` i ködelen (7.2); kön står still under uppdatering och kontroll; notiserna om whisper (avsnitt 8); raderna om whisper i avsnitt 11; frågan vid Avsluta (7.4); statusrad 5 (9.4); sökordningen med `whisperReserv` (6.1); jämförelsen mot `whisperVerifieradVersion` vid start. Provlägets `kontrollera?vad=whisper` och `uppdatera-whisper`; startargumentet `--kontroller`; fältet `whisper` i tillståndsfilen.
+
+Automatiskt test:
+
+- Nivå 1: `BrewTest`, `WhisperKontrollTest`, `WhisperUppdateringTest`.
+- Nivå 2: `whisper-koll` och `whisper-uppdatering`.
+- Mot det riktiga Homebrew, en gång, för punkterna att verifiera i 6.7:
+  1. `brew outdated --json=v2 --formula whisper-cpp` och `brew list --versions whisper-cpp`: svaren tolkas av `Brew`. Skriv in den verkliga formen i 6.7 och lägg svaren som testdata i `BrewTest`.
+  2. Samma kommando med `https_proxy=http://127.0.0.1:9`, som efterliknar ett nätverk som är nere: anteckna avslutskod och utskrift, och att appen behandlar det som en misslyckad kontroll utan att något syns.
+  3. Kontrollen i 6.7 mot den installerade `whisper-cli` med den riktiga modellen: godkänd. Anteckna hur lång tid den tog.
+  4. `whisper-cli --version`: anteckna om flaggan finns i Homebrews version (den finns i `cli.cpp` på `master`).
+  5. Kör `whisper-cli --help` med den fulla sökvägen i Cellar (`/opt/homebrew/Cellar/whisper-cpp/<version>/bin/whisper-cli`): fungerar det är det ett första besked om att reservversionen i 6.7 går att köra. Hela beskedet kommer först vid en riktig uppgradering.
+
+Manuellt prov:
+
+1. Sessionen sätter tillfälligt `whisperTillganglig` till `9.9.9` med `defaults write`. Menyn visar `Uppdatera whisper (<installerad> → 9.9.9)`. Under en inspelning är raden grå med tillägget `– när inget pågår`.
+2. Välj raden när inget pågår. Eftersom ingen nyare version finns på riktigt kommer notisen `whisper kunde inte uppdateras`, och en kort inspelning transkriberas som vanligt efteråt. Sessionen tar bort värdet.
+3. Statusrad 5 i inställningsfönstret visar den installerade versionen och när den kontrollerades.
+4. Nästa gång Homebrew har en nyare version på riktigt: välj `Uppdatera whisper`, vänta på notisen `whisper är uppdaterat`, och anteckna i 6.7 hur det gick och om den gamla versionen låg kvar i Cellar under kontrollen. Det här provet har ingen tidsgräns och hindrar inte steg 20.
+
+Ägaren behövs för: prov 1–3, och prov 4 när tillfället kommer.
+
+### Steg 20 – Slutprov på en andra dator *(nytt i revision 3)*
+
+Bygg: ingenting nytt. Det som proven visar rättas i `installera.sh`, i startraden och i README, och i 10.6–10.11.
+
+Automatiskt test, på den första datorn före det manuella: hela nivå 1, hela nivå 2 och `skript/kedjeprov.sh underhall` går igenom i en följd. På den andra datorn, efter prov 1: `"$HOME/Library/Application Support/TScribe/Kod/skript/installera.sh" --torrkorning` skriver `finns` på varje rad, och `codesign -d -r- /Applications/TScribe.app` visar ett krav med `identifier "se.eqe.tscribe"` och `certificate leaf`.
+
+Manuellt prov, av ägaren vid den andra datorn, med README som enda hjälp:
+
+1. **Installationen.** Följ README från punkt 1. Vågformsikonen finns i menyraden när Terminal skriver `TScribe är installerad.` Anteckna hur lång tid det tog, varje fråga som kom, och allt i README som inte stämde. Ingen varning från Gatekeeper visas när appen startar.
+2. **Första inspelningen.** Hämta den svenska modellen från menyn. Spela in två minuter från Safari: behörighetsfrågan kommer en gång. Stoppa, och vänta på notisen och texten.
+3. **Kommandot en gång till.** Klistra in startraden igen. Den slutar med `TScribe är uppdaterad.` utan att fråga om något. Transkriptet från prov 2 och bolagets ordlista finns kvar, och nästa inspelning startar utan behörighetsfråga.
+4. **Uppdatering från menyn.** Sessionen på den första datorn skjuter upp en liten incheckning. På den andra datorn: Inställningar… ▸ `Sök efter uppdateringar nu`, välj `Uppdatera TScribe` i menyn, vänta på notisen `TScribe är uppdaterad`. Spela in en minut: ingen behörighetsfråga.
+5. **Per dator.** Bolaget och ordlistan från prov 2 finns inte på den första datorn, och den första datorns bolag finns inte på den andra.
+
+Ägaren behövs för: alla fem, och för den andra datorn. Datorns lösenord, inloggningen på GitHub och klicket som ger inspelningsbehörigheten kan bara ägaren ge.
