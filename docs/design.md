@@ -64,7 +64,7 @@ Ingen av dem spelar in mikrofonen. Ingen av dem kan skilja på flikar: allt ljud
 
 ### 2.2 Rekommendation
 
-**Bygg med ScreenCaptureKit.** Skälen:
+**Bygg med ScreenCaptureKit.** Ägaren har bekräftat valet och godtagit den återkommande påminnelsen. Skälen:
 
 - Den hanterar Safaris hjälpprocesser utan egen kod. En tapp som missar rätt process ger en tyst inspelning, och det är det dyraste felet appen kan göra.
 - Den är väl dokumenterad, och ljudet kommer i ett format som passar skrivningen till fil direkt.
@@ -88,7 +88,7 @@ protocol Ljudfangst: AnyObject {
 **När tappen ska byggas i stället** (extrasteg A i avsnitt 15):
 
 - Byggsteg 3 visar att ScreenCaptureKit inte får med Safaris ljud, eller
-- ägaren vill inte ha den återkommande påminnelsen och Macen har macOS 14.2 eller senare.
+- ägaren ändrar sig om den återkommande påminnelsen och Macen har macOS 14.2 eller senare.
 
 ### 2.3 Lägsta macOS-version
 
@@ -349,61 +349,72 @@ Appen är en `MenuBarExtra` med menystil. Info.plist har `LSUIElement = true`, s
 
 ### 7.1 Ikonen
 
-| Tillstånd | Ikon |
+| Läge | Ikon |
 |---|---|
-| Redo | SF-symbolen `waveform`, mallbild (följer menyradens färg) |
-| Spelar in | `waveform` med en röd fylld prick nere till höger. Ritas som en egen `NSImage` med `isTemplate = false`, eftersom mallbilder blir enfärgade **(att verifiera på Macen)**. |
-| Arbetar (ompackning, hämtning, transkribering) | SF-symbolen `hourglass`, mallbild |
+| Vilar: ingen inspelning, tom kö | SF-symbolen `waveform`, mallbild (följer menyradens färg) |
+| Spelar in, oavsett om något transkriberas samtidigt | `waveform` med en röd fylld prick nere till höger. Ritas som en egen `NSImage` med `isTemplate = false`, eftersom mallbilder blir enfärgade **(att verifiera på Macen)**. |
+| Transkriberar eller hämtar modell, utan inspelning | SF-symbolen `hourglass`, mallbild |
+
+När båda pågår visar ikonen inspelningen. Den röda pricken betyder att ljud tas upp just nu, och det är det som inte får missas. Att något också transkriberas syns i menyn.
 
 ### 7.2 Tillstånd och menyrader
 
-Appen har ett tillstånd i taget:
+Ägarens beslut: en ny inspelning kan startas medan en transkribering pågår. Appen har därför två tillstånd som löper oberoende av varandra:
 
 ```
-redo ──Spela in──▶ spelarIn ──Stoppa och transkribera (bekräftad dialog)──▶ arbetar ──klart/fel/avbrutet──▶ redo
+Inspelning:   vilar ──Spela in──▶ spelarIn ──Stoppa och transkribera (bekräftad dialog)──▶ vilar
+                                                        │
+                                                        ▼ ett jobb läggs sist i kön
+Kö:           tom ──▶ [jobb 1 körs] [jobb 2 väntar] …  ──klart/fel/avbrutet──▶ nästa jobb, till sist tom
 ```
 
-**Redo**
+**Kön**
+
+- Ett jobb är en inspelnings mapp tillsammans med det språk och den prompt som gällde när dialogen bekräftades. Ändras språket i menyn eller bolagets ordlista därefter påverkas inte jobb som redan ligger i kön.
+- **Ett jobb i taget.** Bara en `whisper-cli` körs åt gången; två samtidiga skulle dela på grafikkort och minne och båda bli långsammare. Jobben körs i den ordning de lades till.
+- Det som görs **genast vid stopp**, utanför kön: filen stängs och packas om till `ljud.m4a` (3.3). Det tar några sekunder och ska inte vänta på en pågående transkribering; ljudet ska ligga färdigt på disk direkt.
+- Det som görs **i kön**, per jobb: modellen hämtas om den saknas, ljudet omvandlas till 16 kHz, whisper-cli körs.
+- Ett jobb som misslyckas eller avbryts stoppar inte kön; nästa jobb startar.
+- Kön finns bara i minnet. Avslutas appen blir de jobb som inte är klara avbrutna inspelningar (9.1), som tas upp från menyn.
+- Macen hålls vaken (avsnitt 4) så länge en inspelning pågår eller kön inte är tom.
+
+**Menyn** byggs av tre delar uppifrån och ner: inspelningsdelen, ködelen (bara när kön inte är tom) och den fasta delen.
+
+Inspelningsdelen när ingen inspelning pågår:
 
 | Rad | Anmärkning |
 |---|---|
-| `Spela in från Safari` | Appens namn hämtas från den valda appen. |
-| `Senaste transkript` | Grå om inget finns. |
-| `Transkribera avbruten inspelning (14 dec 14.32)` | Visas bara om det finns en mapp med ljud men utan transkript; den senaste sådana. |
-| `Hämta språkmodellen för svenska (3,1 GB)` | Visas bara om modellen för det valda språket saknas. Texten följer språket: `… för engelska (2,9 GB)`. |
-| — | |
-| `Språk` ▸ `Svenska` / `Engelska` | Bock vid det valda. |
-| `Inställningar…` | |
-| — | |
-| `Avsluta TScribe` | |
+| `Spela in från Safari` | Appens namn hämtas från den valda appen. Går att välja även när något transkriberas. |
 
-**Spelar in**
+Inspelningsdelen när en inspelning pågår:
 
 | Rad | Anmärkning |
 |---|---|
 | `Spelar in från Safari – 12.34` | Grå rubrikrad. Tiden som `m.ss`, över en timme `h.mm.ss`. |
 | `Inget ljud från Safari de senaste 20 sekunderna` | Visas bara när tystnadsvakten har slagit till. Grå rad med varningssymbol. |
 | `Stoppa och transkribera…` | Öppnar stoppdialogen. |
-| `Senaste transkript` | |
-| — | |
-| `Språk` ▸ | Går att ändra under inspelning. |
-| `Inställningar…` | Valet av app är låst under inspelning. |
-| — | |
-| `Avsluta TScribe` | Frågar först, se 7.4. |
 
-**Arbetar**
+Ködelen:
 
 | Rad | Anmärkning |
 |---|---|
-| En av: `Sparar ljudet…` · `Hämtar språkmodellen – 1,2 av 3,1 GB` · `Förbereder ljudet…` · `Transkriberar – 42 %` | Grå rubrikrad. |
-| `Avbryt transkriberingen` | Ljudet behålls. Inspelningen hamnar under `Transkribera avbruten inspelning`. Under modellhämtning lyder raden `Avbryt hämtningen`. |
-| `Spela in från Safari` | Grå. En ny inspelning kan inte startas medan appen arbetar (se avsnitt 13). |
-| `Senaste transkript` | |
+| En av: `Hämtar språkmodellen – 1,2 av 3,1 GB` · `Förbereder Bolaget AB Q3…` · `Transkriberar Bolaget AB Q3 – 42 %` | Grå rubrikrad för det jobb som körs. Namnet är mappens namn utan datum. |
+| `I kö: 1 inspelning` eller `I kö: 2 inspelningar` | Grå rad. Visas bara när något väntar. |
+| `Avbryt transkriberingen` | Avbryter det jobb som körs; nästa i kön startar. Ljudet behålls, och inspelningen hamnar bland de avbrutna. Under modellhämtning lyder raden `Avbryt hämtningen`. |
+| `Avbryt alla transkriberingar` | Visas bara när något väntar. Tömmer kön och avbryter det som körs. |
+
+Den fasta delen:
+
+| Rad | Anmärkning |
+|---|---|
+| `Senaste transkript` | Grå om inget finns. Öppnar det transkript som blev klart senast. |
+| `Transkribera avbruten inspelning (14 dec 14.32)` | En rad per mapp som har ljud men saknar transkript och inte ligger i kön; de fem senaste, nyast överst. Öppnar dialogen i 7.3. |
+| `Hämta språkmodellen för svenska (3,1 GB)` | Visas bara om modellen för det valda språket saknas och inte redan hämtas. Texten följer språket: `… för engelska (2,9 GB)`. |
 | — | |
-| `Språk` ▸ | Gäller nästa transkribering. |
-| `Inställningar…` | |
+| `Språk` ▸ `Svenska` / `Engelska` | Bock vid det valda. Gäller inspelningar som stoppas härefter. |
+| `Inställningar…` | Valet av app är låst under inspelning. |
 | — | |
-| `Avsluta TScribe` | Frågar först, se 7.4. |
+| `Avsluta TScribe` | Frågar först om något pågår, se 7.4. |
 
 ### 7.3 Stoppdialogen
 
@@ -439,10 +450,12 @@ Samma dialog används för en avbruten inspelning, med rubriken `Avbruten inspel
 
 | Läge | Text | Knappar |
 |---|---|---|
-| Spelar in | `En inspelning pågår. Om du avslutar sparas ljudet, men det transkriberas inte nu.` | `Avsluta` · `Fortsätt spela in` |
-| Arbetar | `En transkribering pågår. Om du avslutar får du starta den igen från menyn.` | `Avsluta` · `Fortsätt` |
+| Spelar in, tom kö | `En inspelning pågår. Om du avslutar sparas ljudet, men det transkriberas inte nu.` | `Avsluta` · `Fortsätt` |
+| Ingen inspelning, ett jobb i kön | `En transkribering pågår. Om du avslutar får du starta den igen från menyn.` | `Avsluta` · `Fortsätt` |
+| Ingen inspelning, flera jobb i kön | `3 transkriberingar är inte klara. Om du avslutar får du starta dem igen från menyn.` | `Avsluta` · `Fortsätt` |
+| Spelar in, och kön är inte tom | `En inspelning pågår och 2 transkriberingar är inte klara. Om du avslutar sparas ljudet, men inget av det transkriberas nu.` (med ett jobb: `… och en transkribering är inte klar.`) | `Avsluta` · `Fortsätt` |
 
-Vid Avsluta under inspelning stängs filen ordentligt (3.3 steg 1–3) innan appen går ner.
+Vid Avsluta under inspelning stängs filen ordentligt (3.3 steg 1–3) innan appen går ner. Den whisper-process som körs avslutas, och dess halvfärdiga utfiler tas bort.
 
 ## 8. Notiser
 
@@ -458,6 +471,7 @@ Notiser skickas med `UNUserNotificationCenter`. macOS frågar en gång om appen 
 | Avbruten inspelning hittad vid start | `En avbruten inspelning finns kvar` | `Välj Transkribera avbruten inspelning i menyn.` | Ingenting |
 | Modellen saknas vid första start | `Språkmodellen behöver hämtas` | `Välj Hämta språkmodellen i menyn. Det är 3,1 GB och görs en gång.` | Ingenting |
 
+- **En notis per transkript.** Varje notis har mappens sökväg som identitet, så att en ny notis inte ersätter en äldre när flera transkript blir klara efter varandra.
 - Mappens sökväg ligger i notisens `userInfo`. Klicket tas emot i `userNotificationCenter(_:didReceive:withCompletionHandler:)` och öppnas med `NSWorkspace.shared.open`.
 - **Senaste transkript** i menyn öppnar samma `transkript.txt`. Sökvägen sparas i inställningarna när ett transkript blir klart. Finns filen inte längre är raden grå.
 - Om användaren har nekat notiser fungerar allt annat; texten nås genom **Senaste transkript**.
@@ -621,9 +635,9 @@ Fel som kräver ett beslut visas som en varningsruta (`NSAlert`). Fel som inträ
 |---|---|---|---|
 | Webbläsaren är inte igång | Paket-id:t finns inte i `SCShareableContent.applications` | Startar ingen inspelning. Varningsruta. | `Safari är inte igång.` / `Starta Safari och sändningen, och välj sedan Spela in igen.` Knapp: `OK` |
 | Behörigheten är nekad | `CGPreflightScreenCaptureAccess()` ger nej efter frågan, eller `SCShareableContent` kastar fel | Startar ingen inspelning. Varningsruta. | `TScribe får inte spela in ljud.` / `Öppna Systeminställningar ▸ Integritet och säkerhet ▸ Inspelning av skärm och systemljud och slå på TScribe. Starta sedan om TScribe.` Knappar: `Öppna Systeminställningar` · `Avbryt` |
-| Webbläsaren avslutas under inspelning | `stream(_:didStopWithError:)`, eller tystnadsvakten | Stänger filen ordentligt och går till Redo. Notis. Inspelningen ligger under `Transkribera avbruten inspelning`. | `Inspelningen stoppades` / `Safari avslutades. Ljudet fram till dess är sparat.` |
+| Webbläsaren avslutas under inspelning | `stream(_:didStopWithError:)`, eller tystnadsvakten | Stänger filen ordentligt och avslutar inspelningen; kön påverkas inte. Notis. Inspelningen ligger under `Transkribera avbruten inspelning`. | `Inspelningen stoppades` / `Safari avslutades. Ljudet fram till dess är sparat.` |
 | Disken är nästan full vid start | Ledigt utrymme under 1 GB (`volumeAvailableCapacityForImportantUsage`) | Startar ingen inspelning. Varningsruta. | `Disken är nästan full.` / `Det behövs minst 1 GB ledigt för att spela in och transkribera.` Knapp: `OK` |
-| Disken blir full under inspelning | Kontroll var 30:e sekund: under 200 MB ledigt. Eller `AVAssetWriter` får status `.failed`. | Stänger filen medan det ännu finns plats och går till Redo. Notis. | `Inspelningen stoppades` / `Disken är full. Ljudet fram till dess är sparat.` |
+| Disken blir full under inspelning | Kontroll var 30:e sekund: under 200 MB ledigt. Eller `AVAssetWriter` får status `.failed`. | Stänger filen medan det ännu finns plats och avslutar inspelningen; kön påverkas inte. Notis. | `Inspelningen stoppades` / `Disken är full. Ljudet fram till dess är sparat.` |
 | Disken räcker inte för modellen | Ledigt utrymme under modellens storlek plus 1 GB | Hämtar inte. Varningsruta. | `Det finns inte plats för språkmodellen.` / `Den är 3,1 GB. Frigör utrymme och försök igen.` Knapp: `OK` |
 | Modellen saknas när du stoppar | Filen finns inte | Hämtar den och fortsätter sedan av sig själv. Menyn visar hämtningen. | (menyraden `Hämtar språkmodellen – …`) |
 | Modellhämtningen misslyckas | Fel från `URLSession`, eller kontrollen i 6.2 faller | Ljudet behålls. Notis. Inspelningen ligger under `Transkribera avbruten inspelning`. | `Språkmodellen kunde inte hämtas` / `Kontrollera nätverket. Ljudet är sparat; välj Transkribera avbruten inspelning för att försöka igen.` |
@@ -654,10 +668,11 @@ Sources/
     Omvandlare.swift            (16 kHz mono)
     Modellhamtare.swift
     Transkriberare.swift        (Process, logg, förlopp)
+    Transkriberingsko.swift     (ett jobb i taget, i tur och ordning)
     Textjamforelse.swift        (normalisering och andel felaktiga ord, för testerna)
   TScribe/                      ← appen
     TScribeApp.swift            (@main, MenuBarExtra, Settings)
-    Apptillstand.swift          (ObservableObject: redo / spelarIn / arbetar)
+    Apptillstand.swift          (ObservableObject: inspelningens läge och kön)
     Meny.swift
     Stoppdialog.swift
     Installningsfonster.swift
@@ -671,7 +686,7 @@ Sources/
 Tests/TScribeKarnaTests/
 ```
 
-Inspelning och transkribering är skilda objekt som inte känner till varandra; `Apptillstand` kopplar ihop dem. Det gör det möjligt att senare tillåta inspelning under pågående transkribering utan att skriva om dem. Allt som går att pröva utan fångst ligger i `TScribeKarna`, så att testerna på nivå 1 når det.
+Inspelning och transkribering är skilda objekt som inte känner till varandra; `Apptillstand` kopplar ihop dem och äger kön (7.2). Bygg dem så från början, även om kön och den samtidiga inspelningen slås på först i steg 14. Allt som går att pröva utan fångst ligger i `TScribeKarna`, så att testerna på nivå 1 når det.
 
 ## 13. Ingår inte, och kända begränsningar
 
@@ -684,17 +699,18 @@ Ingår inte i första versionen:
 - Att dra en befintlig ljudfil till ikonen.
 - Notarisering och installationspaket.
 - Automatisk språkdetektering.
-- Inspelning medan en transkribering pågår. Avbryt transkriberingen, spela in, och transkribera den avbrutna efteråt.
-- Kö av flera transkriberingar. Menyn erbjuder den senaste avbrutna; äldre ligger kvar som mappar.
+- Flera inspelningar samtidigt, och flera transkriberingar samtidigt. En inspelning och en transkribering kan pågå samtidigt; övriga transkriberingar väntar i kö.
+- En kö som överlever att appen avslutas. Jobb som inte är klara blir avbrutna inspelningar.
 - Röstdetektering som hoppar över tystnad.
 - Start vid inloggning.
 
 Kända begränsningar:
 
 - Appen spelar in allt ljud från webbläsaren, inte en enskild flik.
-- Ett stängt lock söver Macen och avbryter inspelningen.
+- Ett stängt lock söver Macen och avbryter inspelningen. Ägaren har godtagit det som känd begränsning.
 - Tiden i menyn uppdateras när menyn öppnas, inte medan den är öppen.
-- På macOS 15 och senare kan systemet med jämna mellanrum be dig bekräfta att TScribe får spela in **(att verifiera på Macen)**.
+- På macOS 15 och senare kan systemet med jämna mellanrum be dig bekräfta att TScribe får spela in **(att verifiera på Macen)**. Ägaren har godtagit det.
+- En transkribering som körs medan en inspelning pågår kan gå långsammare, och en inspelning som görs under en transkribering prövas särskilt för hack i ljudet (steg 14).
 - En flik som är tystad i Safari ger en tyst inspelning. Tystnadsvakten varnar efter 20 sekunder.
 
 ## 14. Tester
@@ -710,7 +726,7 @@ say -v Alva     -o klipp-sv.aiff "<svensk provtext>"
 say -v Samantha -o klipp-en.aiff "<engelsk provtext>"
 ```
 
-- Provtexterna ligger i `Tests/TScribeKarnaTests/Provtexter.swift`: en svensk och en engelsk, vardera cirka 40 sekunder tal, vanliga ord, inga siffror, inga förkortningar och inga egennamn.
+- Provtexterna ligger i `Tests/TScribeKarnaTests/Provtexter.swift`: två olika svenska (A och B; A är den som avses där inget annat sägs) och en engelsk, vardera cirka 40 sekunder tal, vanliga ord, inga siffror, inga förkortningar och inga egennamn.
 - Rösternas namn och att de är installerade är **att verifiera på Macen** med `say -v '?'`. Saknas en svensk röst: be ägaren hämta en i Systeminställningar ▸ Hjälpmedel ▸ Talat innehåll.
 - Jämförelsen görs av `Textjamforelse`: gemener, skiljetecken bort, blanktecken hopslagna, därefter andelen felaktiga ord (insatta, strukna och utbytta ord delat med antalet ord i facit). Testet godkänns vid högst 0,15. Gränsen är en uppskattning för syntetiskt tal, **att verifiera på Macen**; anteckna det uppmätta värdet och sätt gränsen strax över.
 
@@ -753,7 +769,7 @@ open "tscribe://spela-in?paket=se.eqe.tscribe.spelare"
 open "tscribe://stoppa?namn=Kedjeprov&bolag=Provbolaget&ordlista=…&sprak=sv"
 open "tscribe://transkribera-avbruten?namn=Kedjeprov"
 open "tscribe://hamta-modell?sprak=sv"
-open "tscribe://avbryt"            # avbryter pågående hämtning eller transkribering
+open "tscribe://avbryt"            # avbryter det jobb som körs; avbryt?alla=1 tömmer också kön
 open "tscribe://avsluta"
 ```
 
@@ -774,8 +790,17 @@ I provläge gäller dessutom:
 - Efter varje övergång skrivs `tillstand.json`, som skriptet läser tills väntat läge nås eller tiden går ut:
 
 ```json
-{ "tillstand": "redo | spelarIn | arbetar | fel", "mapp": "<sökväg eller null>", "fel": "<kod eller null>", "senastKlar": "<sökväg till transkript.txt eller null>" }
+{
+  "tillstand": "redo | spelarIn | arbetar | spelarInOchArbetar | fel",
+  "mapp": "<den pågående inspelningens mapp, eller null>",
+  "ko": [ { "mapp": "<sökväg>", "steg": "vantar | hamtarModell | forbereder | transkriberar" } ],
+  "klara": [ "<sökväg till transkript.txt>" ],
+  "fel": "<kod eller null>",
+  "senastKlar": "<sökväg till transkript.txt eller null>"
+}
 ```
+
+`redo` betyder att ingen inspelning pågår och att kön är tom. Fälten `ko` och `klara` läggs till i steg 14; före det är kön högst ett jobb lång.
 
 **Vad skriptet gör.** Varje fall kan köras för sig: `skript/kedjeprov.sh <fall>`. Utan argument körs alla.
 
@@ -786,6 +811,8 @@ I provläge gäller dessutom:
 | `dodad` | Starta, spela in 20 sekunder, `pkill -9 -x TScribe`. Kontrollera filen. Starta appen i provläge igen. `transkribera-avbruten`. Vänta på `redo`. | `inspelning.mov` går att läsa och är minst 14 sekunder. Efter omstart finns de tre filerna, `inspelning.mov` är borta, och texten stämmer med facits början (högst 0,15 felaktiga ord mot lika många ord ur facit som transkriptet har). |
 | `ombyggd` | Lägg till en kommentarsrad i en källfil. Kör `bygg.sh`. Jämför signeringskravet (`codesign -d -r-`) före och efter. Kör `hel`. Ta bort kommentarsraden. | Signeringskravet är ordagrant detsamma. `hel` går igenom, det vill säga tillståndet blir aldrig `behorighetSaknas`. |
 | `vaken` | Under `hel`: `pmset -g assertions` under inspelning och efter `redo`. | En rad för TScribe finns under inspelning och ingen efteråt. |
+| `samtidigt` | Två olika svenska provtexter, A och B. Spela in A och `stoppa`. Medan A transkriberas: starta spelaren med B, `spela-in`, vänta, `stoppa`. Läs under tiden antalet `whisper-cli`-processer med `pgrep` en gång i sekunden. Vänta på `redo`. | Båda mapparna har sina tre filer. A:s text stämmer med facit A och B:s med facit B (högst 0,15 felaktiga ord), vilket också visar att inspelningen av B inte fick hack av den pågående transkriberingen. Aldrig mer än en `whisper-cli` var igång. `klara` har två poster, A först. Raden för vakenhet fanns kvar hela tiden och är borta efteråt. |
+| `avbryt-i-ko` | Som `samtidigt`, men skicka `avbryt` när B har lagts i kön och A ännu körs. Därefter en omgång till där `avbryt?alla=1` skickas i samma läge. | Första omgången: A har `ljud.m4a` men inga transkriptfiler, B blir klar. Andra omgången: ingen av dem har transkriptfiler, båda har `ljud.m4a`, och tillståndet blir `redo`. |
 | `fel` | `spela-in` med ett paket-id som inte är igång. `stoppa` med `whisperSokvag` satt till ett skript som ger avslutskod 1. | Tillståndet blir `fel` med koden `appenArInteIgang` respektive `whisperMisslyckades`. I det andra fallet finns `ljud.m4a` kvar. |
 
 Skriptet skriver en rad per fall (`GODKÄNT` eller `UNDERKÄNT` och varför) och ger avslutskod 0 bara om alla gick igenom. Hela provet tar några minuter.
@@ -839,7 +866,7 @@ Automatiskt test:
 
 ### Steg 1 – Skelett i menyraden
 
-Bygg: `Package.swift` med målen i avsnitt 12, `Info.plist`, `bygg.sh` (signera ad hoc med `--sign -` tills steg 2), `TScribeApp.swift` med en `MenuBarExtra` som visar hela Redo-menyn enligt 7.2. Bara `Avsluta TScribe` gör något. `Mappnamn` och `Inspelningsmapp` i kärnan.
+Bygg: `Package.swift` med målen i avsnitt 12, `Info.plist`, `bygg.sh` (signera ad hoc med `--sign -` tills steg 2), `TScribeApp.swift` med en `MenuBarExtra` som visar menyn i viloläge enligt 7.2. Bara `Avsluta TScribe` gör något. `Mappnamn` och `Inspelningsmapp` i kärnan.
 
 Automatiskt test: `MappnamnTest` och `InspelningsmappTest`. Efter `bygg.sh`: `pgrep -x TScribe` ger en process, och `plutil -p /Applications/TScribe.app/Contents/Info.plist` visar `LSUIElement` sann och rätt paket-id.
 
@@ -949,7 +976,7 @@ Bygg: appen loggar hur lång tid ompackning, omvandling och whisper-cli tog var 
 
 Automatiskt test: en förhandsmätning utan fångst. Skapa 30 minuter tal genom att upprepa `klipp-sv.aiff` till en fil, omvandla den och kör `Transkriberare`. Skriv ut tiden. Den är en fingervisning: upprepat syntetiskt tal är inte en riktig sändning.
 
-Manuellt prov: det riktiga måttet tas i steg 15. Om förhandsmätningen redan ligger över 10 minuter: följ ordningen i 6.6, mät om, och skriv in de flaggor som blev kvar i 6.3.
+Manuellt prov: det riktiga måttet tas i steg 16. Om förhandsmätningen redan ligger över 10 minuter: följ ordningen i 6.6, mät om, och skriv in de flaggor som blev kvar i 6.3.
 
 Ägaren behövs för: ingenting.
 
@@ -1005,7 +1032,24 @@ Manuellt prov: spela in tre minuter, tvångsavsluta appen och starta den igen. N
 
 Ägaren behövs för: provet.
 
-### Steg 14 – Felfall
+### Steg 14 – Inspelning under transkribering, och kön
+
+Bygg: `Apptillstand` delas i inspelning och kö enligt 7.2; `Transkriberingsko` i kärnan (ett jobb i taget, i tur och ordning, fel och avbrott släpper fram nästa); ompackningen görs genast vid stopp, utanför kön; menyns ködel; `Avbryt alla transkriberingar`; flera rader för avbrutna inspelningar; frågorna vid Avsluta i 7.4; en notis per transkript; ikonen enligt 7.1; vakenheten hålls så länge något pågår. Tillståndsfilen får fälten `ko` och `klara`.
+
+Automatiskt test:
+
+- Nivå 1: `TranskriberingskoTest`. Kön körs med en låtsad transkriberare som tar en halv sekund per jobb: tre jobb blir klara i den ordning de lades till; aldrig mer än ett jobb körs samtidigt; ett jobb som misslyckas släpper fram nästa; `avbryt` på det som körs släpper fram nästa; `avbryt alla` tömmer kön; ett jobb behåller det språk och den prompt det fick när det lades till, även om inställningen ändras efteråt.
+- Nivå 2: `samtidigt` och `avbryt-i-ko` (14.3).
+
+Manuellt prov:
+
+1. Spela in två minuter från Safari och stoppa. Välj genast Spela in igen, spela in två minuter till och stoppa. Menyn visar under tiden både inspelningen och transkriberingen, och efter andra stoppet `I kö: 1 inspelning`. Ikonen har röd prick så länge inspelningen pågår och timglas därefter.
+2. Två notiser kommer, en per transkript, och var och en öppnar sin egen text.
+3. Välj Avsluta TScribe medan båda pågår: frågan har texten i 7.4.
+
+Ägaren behövs för: de tre proven.
+
+### Steg 15 – Felfall
 
 Bygg: alla rader i avsnitt 11 som inte redan finns.
 
@@ -1036,7 +1080,7 @@ Manuellt prov: de tre proven i steg 3, med Safari. Starta dessutom om Safari mit
 
 Ägaren behövs för: klicket som ger behörigheten för systemljud, en gång, och proven med Safari.
 
-### Steg 15 – Slutprov: Klart när
+### Steg 16 – Slutprov: Klart när
 
 Bygg: ingenting.
 
