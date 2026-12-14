@@ -1599,3 +1599,11 @@ Macen: macOS 26.5 (25F71), arm64, bara kommandoradsverktygen (`/Library/Develope
 - **Storleken på den engelska modellen.** Filen är 3 095 033 483 byte, alltså 3,1 GB eller 2,9 GiB. Texterna som användaren ser (`… för engelska (2,9 GB)`) står ordagrant i designen och behålls; den svenska texten säger 3,1 GB om en fil av exakt samma storlek. Ägaren kan välja att rätta den engelska texten till 3,1 GB.
 - **`Package.swift` har i steg 0 bara kärnan och dess tester.** Målen för appen och hjälpprogrammen läggs till i steg 1 och 3, som designen säger. Lägsta plattform är macOS 14 redan nu.
 - **`.gitignore`** utesluter byggresultat (`.build/`, `bygge/`), modellfiler, ljudfiler och certifikatfiler, så att de inte kan checkas in av misstag.
+
+### Steg 1 (2026-12-14)
+
+- **Menyn i steg 1** har raderna för viloläget: `Spela in från Safari`, `Senaste transkript` (grå), `Hämta språkmodellen för svenska (3,1 GB)` (eftersom modellen saknas), `Språk` ▸ `Svenska`/`Engelska` med bock enligt `sprak`, `Inställningar…` och `Avsluta TScribe`. Bara Avsluta gör något. Raderna `Transkribera avbruten inspelning (…)` kommer i steg 13, som designen säger; `Inställningar…` får sitt fönster och `SettingsLink` i steg 12.
+- **Hjälpprogrammen** `TScribeSkrivprov` och `TScribeSpelare` läggs till i `Package.swift` i steg 3, där de byggs; tomma mål nu skulle bara vara kod utan uppgift.
+- **`Info.plist`** har redan schemat `tscribe` (`CFBundleURLTypes`); appen lyssnar inte på det förrän provläget byggs i steg 3.
+- **`Inspelningsmapp`**: en mapp som både har `inspelning.mov` och `transkript.txt` räknas som avbruten, eftersom 9.1 säger att `inspelning.mov` gör en mapp avbruten. Avbrutna mappar sorteras efter när mappen skapades, alltså när inspelningen startade, eftersom namnet inte längre bär klockslaget när inspelningen har fått ett namn.
+- Efter `bygg.sh` på ägarens Mac: `pgrep -x TScribe` ger en process, och `plutil` visar `LSUIElement` sann och `CFBundleIdentifier` `se.eqe.tscribe`. Byggtiden i release var cirka 45 sekunder första gången.
