@@ -274,8 +274,8 @@ På ägarens första Mac installeras programmet i byggsteg 0. På övriga datore
 - Svenska: filnamnet, adressen och storleken är **att verifiera på Macen**. Öppna `https://huggingface.co/KBLab/kb-whisper-large/tree/main` och läs av namnet på ggml-filen. Där väntas också en kvantiserad variant, `ggml-model-q5_0.bin` på cirka 1,1 GB; den används inte i första hand (se 6.6).
 - *Utfall på Macen, steg 0 (2026-12-14):* förrådet har exakt två ggml-filer, `ggml-model.bin` och `ggml-model-q5_0.bin`. Adresserna i tabellen svarar `HTTP 200` efter en omdirigering till Hugging Faces CDN. Storlekar enligt `Content-Length` i det slutliga svaret: `ggml-model.bin` 3 095 033 483 byte (3,1 GB), `ggml-model-q5_0.bin` 1 081 140 203 byte, `ggml-large-v3.bin` 3 095 033 483 byte (3,1 GB = 2,9 GiB). Det första svaret, omdirigeringen, har ingen `Content-Length` för filen utan `x-linked-size` med samma tal; kontrollen efter hämtning ska alltså använda det slutliga svarets längd. Båda svarar `accept-ranges: bytes`, så återupptagning bör gå (prövas i steg 7).
 - Plats: `~/Library/Application Support/TScribe/Modeller/`.
-- Hämtning: `URLSession` med nedladdningsuppgift till `<namn>.bin.del`, som döps om när den är hel. En avbruten hämtning återupptas med `resumeData` om servern stöder det **(att verifiera på Macen)**, annars börjar den om.
-- Kontroll efter hämtning: filens storlek är lika med serverns `Content-Length`, och filen börjar med ggml-formatets kännetecken (fyra byte, `lmgg` läst som text) **(att verifiera på Macen)**. Faller kontrollen tas filen bort och felet visas.
+- Hämtning: `URLSession` med nedladdningsuppgift till `<namn>.bin.del`, som döps om när den är hel. En avbruten hämtning återupptas med `resumeData` om servern stöder det **(att verifiera på Macen)**, annars börjar den om. *Utfall i steg 7:* servern stöder det; en hämtning som avbröts efter tio sekunder återupptogs vid 306 096 119 byte av 3 095 033 483.
+- Kontroll efter hämtning: filens storlek är lika med serverns `Content-Length`, och filen börjar med ggml-formatets kännetecken (fyra byte, `lmgg` läst som text) **(att verifiera på Macen)**. *Utfall i steg 7:* KB-Whispers fil börjar med `lmgg` och har exakt serverns `Content-Length`; kontrollen godkände den. Faller kontrollen tas filen bort och felet visas.
 - När: den svenska modellen erbjuds vid första start (menyrad och notis). Den engelska hämtas första gången Engelska väljs. Saknas modellen när du stoppar en inspelning hämtas den då; inspelningen ligger redan säkert på disk.
 
 ### 6.3 Anropet
@@ -1662,3 +1662,14 @@ Macen: macOS 26.5 (25F71), arm64, bara kommandoradsverktygen (`/Library/Develope
 - **Källan är `ljud.m4a`, eller `inspelning.mov` om ompackningen misslyckades** (avsnitt 11).
 - **En halvfärdig `ljud-16k.wav` tas bort** om omvandlingen misslyckas.
 - **`kedjeprov.sh` `hel`** kontrollerar nu att mappen innehåller `ljud.m4a` och `ljud-16k.wav` och inget annat, och att `afinfo` visar `1 ch, 16000 Hz, Int16`.
+
+### Steg 7 (2026-12-14)
+
+- **Den svenska modellen är hämtad** till `~/Library/Application Support/TScribe/Modeller/kb-whisper-large.bin`, 3 095 033 483 byte. Hämtningen tog 101 sekunder på ägarens nätverk, och kontrollen i 6.2 godkände filen.
+- **`Content-Length` läses ur det slutliga svaret** efter omdirigeringen till Hugging Faces CDN (utfall i steg 0); svarar servern med något annat än 200 eller 206 räknas det som nätverksfel.
+- **Återupptagningen gäller inom samma körning av appen.** Hämtaren sparas per språk, och dess `resumeData` hålls i minnet. Avslutas appen börjar nästa hämtning om från början; designen kräver inte mer.
+- **Ikonen visar timglaset** (7.1) medan en modell hämtas utan inspelning, och tillståndsfilen säger `arbetar`. Fältet `ko` med steget `hamtarModell` kommer med kön i steg 14.
+- **Provlägets `avbryt`** avbryter tills vidare bara hämtningen; transkriberingen tillkommer i steg 8.
+- **`kedjeprov.sh modell`** körs bara med sitt namn, eftersom det hämtar 3 GB första gången. Det hämtar den svenska modellen och kontrollerar storleken mot serverns, avbryter en hämtning av den engelska efter tio sekunder (ingen färdig fil skapas, den svenska rörs inte, ingen `.del` blir kvar) och prövar återupptagningen.
+- **Felnotisen `Språkmodellen kunde inte hämtas`** (avsnitt 11) kommer med notiserna i steg 10; tills dess loggas felet och provläget får koden `modellhamtningMisslyckades`. Varningsrutan för för lite utrymme finns redan, med texten ordagrant.
+- **Det manuella provet** (förloppet i menyn ökar) gjordes inte, eftersom den svenska modellen hämtades av kedjeprovet innan ägaren hann titta. Det går att se när den engelska modellen hämtas i steg 11.

@@ -1,5 +1,6 @@
 import AppKit
 import SwiftUI
+import TScribeKarna
 
 /// Menyn (7.2). I steg 3: Spela in startar, en tillfällig rad Stoppa stänger filen. Avsluta fungerar.
 /// Menystilen bygger om innehållet varje gång menyn öppnas.
@@ -28,11 +29,20 @@ struct Meny: View {
             }
         }
 
+        // Ködelen: i steg 7 bara modellhämtningen.
+        if let h = tillstand.hamtning {
+            Text("Hämtar språkmodellen – \(Gigabyte.text(h.mottaget)) av \(h.totalt > 0 ? Gigabyte.text(h.totalt) : h.modell.storlekText.replacingOccurrences(of: " GB", with: "")) GB")
+            Button("Avbryt hämtningen") { tillstand.avbrytHamtning() }
+        }
+
         // Den fasta delen
         Button("Senaste transkript") {}
             .disabled(true)
-        if !Platser.modellFinns(sprak: Installningar.sprak) {
-            Button("Hämta språkmodellen för \(Installningar.sprak == "en" ? "engelska (2,9 GB)" : "svenska (3,1 GB)")") {}
+        let modell = Modell.forSprak(Installningar.sprak)
+        if !modell.finns() && tillstand.hamtning == nil {
+            Button("Hämta språkmodellen för \(modell.sprak == "en" ? "engelska" : "svenska") (\(modell.storlekText))") {
+                Task { await tillstand.hamtaModell(sprak: modell.sprak) }
+            }
         }
         Divider()
         Menu("Språk") {
@@ -48,17 +58,10 @@ struct Meny: View {
     }
 }
 
-/// Platserna i 9.2.
-enum Platser {
-    static var appstod: URL {
-        FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("TScribe", isDirectory: true)
-    }
-    static var modeller: URL { appstod.appendingPathComponent("Modeller", isDirectory: true) }
-
-    static func modellFinns(sprak: String) -> Bool {
-        let fil = sprak == "en" ? "whisper-large-v3.bin" : "kb-whisper-large.bin"
-        return FileManager.default.fileExists(atPath: modeller.appendingPathComponent(fil).path)
+/// Gigabyte med en decimal och decimalkomma, som i menyn (7.2): 1,2.
+enum Gigabyte {
+    static func text(_ byte: Int64) -> String {
+        String(format: "%.1f", Double(byte) / 1_000_000_000).replacingOccurrences(of: ".", with: ",")
     }
 }
 

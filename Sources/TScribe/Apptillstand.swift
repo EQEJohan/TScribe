@@ -19,6 +19,16 @@ final class Apptillstand: ObservableObject {
     @Published private(set) var tyst = false
     /// Något bearbetas efter stopp (omvandling; senare kön i 7.2).
     @Published private(set) var arbetar = false
+
+    /// En modellhämtning som pågår (6.2).
+    struct Hamtning: Equatable {
+        let modell: Modell
+        var mottaget: Int64 = 0
+        var totalt: Int64 = 0
+    }
+    @Published private(set) var hamtning: Hamtning?
+    /// En hämtare per språk, så att en avbruten hämtning kan återupptas med resumeData.
+    private var hamtare: [String: Modellhamtare] = [:]
     /// Räknas upp en gång i sekunden under inspelning, så att menyn visar rätt tid när den öppnas.
     @Published private(set) var tick = 0
     /// Avbrutna inspelningar som hittades vid start (3.4). Menyraden kommer i steg 13.
@@ -172,6 +182,66 @@ final class Apptillstand: ObservableObject {
         }
     }
 
+    // MARK: Modellhämtning (6.2)
+
+    func hamtaModell(sprak: String) async {
+        let modell = Modell.forSprak(sprak)
+        guard hamtning == nil else { return }
+        if modell.finns() {
+            Logg.skriv("Modellen \(modell.filnamn) finns redan; hämtas inte")
+            return
+        }
+        senasteFel = nil
+        hamtning = Hamtning(modell: modell)
+        skrivTillstand()
+        let h = hamtare[sprak] ?? Modellhamtare(modell: modell) { [weak self] mottaget, totalt in
+            Task { @MainActor in self?.forlopp(mottaget, totalt) }
+        }
+        hamtare[sprak] = h
+        let borjan = Date()
+        do {
+            try await h.hamta()
+            hamtare[sprak] = nil
+            Logg.skriv(String(format: "Modellen %@ är hämtad och kontrollerad på %.0f s", modell.filnamn,
+                              Date().timeIntervalSince(borjan)))
+        } catch Modellhamtare.Fel.avbruten {
+            Logg.skriv("Modellhämtningen avbröts")
+        } catch let Modellhamtare.Fel.forLiteUtrymme(behovs, ledigt) {
+            hamtare[sprak] = nil
+            Logg.skriv("För lite utrymme för modellen: behövs \(behovs), ledigt \(ledigt)")
+            senasteFel = "forLiteUtrymme"
+            if provlage == nil {
+                let ruta = NSAlert()
+                ruta.alertStyle = .warning
+                ruta.messageText = "Det finns inte plats för språkmodellen."
+                ruta.informativeText = "Den är \(modell.storlekText). Frigör utrymme och försök igen."
+                ruta.addButton(withTitle: "OK")
+                NSApp.activate(ignoringOtherApps: true)
+                ruta.runModal()
+            }
+        } catch {
+            Logg.skriv("Modellhämtningen misslyckades: \(error)")
+            senasteFel = "modellhamtningMisslyckades"
+            // Notisen i avsnitt 11 kommer i steg 10.
+        }
+        hamtning = nil
+        skrivTillstand()
+    }
+
+    func avbrytHamtning() {
+        guard let hamtning else { return }
+        hamtare[hamtning.modell.sprak]?.avbryt()
+    }
+
+    private func forlopp(_ mottaget: Int64, _ totalt: Int64) {
+        guard var h = hamtning else { return }
+        // Menyn behöver inte fler uppdateringar än en per tiotal megabyte.
+        guard mottaget - h.mottaget >= 10_000_000 || mottaget == totalt || h.totalt != totalt else { return }
+        h.mottaget = mottaget
+        h.totalt = totalt
+        hamtning = h
+    }
+
     // MARK: Stoppdialogen (7.3)
 
     private var stoppdialog: Stoppdialog?
@@ -283,6 +353,10 @@ final class Apptillstand: ObservableObject {
             let p = k.parametrar
             Task { await stoppa(Stoppval(namn: p["namn"], bolag: p["bolag"], ordlista: p["ordlista"],
                                          sprak: p["sprak"] ?? Installningar.sprak)) }
+        case "hamta-modell":
+            Task { await hamtaModell(sprak: k.parametrar["sprak"] ?? Installningar.sprak) }
+        case "avbryt":
+            avbrytHamtning()
         case "avsluta":
             NSApp.terminate(nil)
         default:
@@ -296,7 +370,7 @@ final class Apptillstand: ObservableObject {
                                    avbrutna: avbrutna.map(\.path), tyst: tyst)
         if case let .spelarIn(mapp, _) = inspelning {
             t.tillstand = "spelarIn"; t.mapp = mapp.path
-        } else if arbetar {
+        } else if arbetar || hamtning != nil {
             t.tillstand = "arbetar"
         } else if senasteFel != nil {
             t.tillstand = "fel"

@@ -48,14 +48,17 @@ final class Appdelegat: NSObject, NSApplicationDelegate {
     }
 }
 
-/// Ikonen i menyraden (7.1). Timglaset kommer i steg 14.
+/// Ikonen i menyraden (7.1): röd prick under inspelning, timglas när något hämtas eller bearbetas utan inspelning.
 struct Etikett: View {
     @ObservedObject var tillstand: Apptillstand
 
     var body: some View {
-        switch tillstand.inspelning {
-        case .spelarIn: Image(nsImage: Ikon.spelarIn)
-        default: Image(nsImage: Ikon.vilar)
+        if case .spelarIn = tillstand.inspelning {
+            Image(nsImage: Ikon.spelarIn)
+        } else if tillstand.hamtning != nil || tillstand.arbetar {
+            Image(systemName: "hourglass")
+        } else {
+            Image(nsImage: Ikon.vilar)
         }
     }
 }

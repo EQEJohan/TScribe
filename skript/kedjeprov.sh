@@ -163,6 +163,42 @@ fall_namn() {
   rm -rf "$rot"
 }
 
+# Hämtning av den svenska modellen (steg 7). Tar flera minuter första gången; körs bara med sitt namn.
+MODELLER="$HOME/Library/Application Support/TScribe/Modeller"
+fall_modell() {
+  local rot sv en vantad fore efter aterupptog
+  rot="$(mktemp -d /tmp/tscribe-prov.XXXXXX)"
+  sv="$MODELLER/kb-whisper-large.bin"; en="$MODELLER/whisper-large-v3.bin"
+  vantad="$(curl -sIL https://huggingface.co/KBLab/kb-whisper-large/resolve/main/ggml-model.bin | tr -d '\r' | awk 'tolower($1)=="content-length:" { v=$2 } END { print v }')"
+  if ! starta_app "$rot"; then underkant modell "appen nådde inte redo i provläge"; return; fi
+  open "tscribe://hamta-modell?sprak=sv"
+  sleep 2
+  if ! vanta_pa "$rot" redo 2700; then underkant modell "hämtningen nådde inte redo (fel: $(falt "$rot" fel))"; avsluta_app; return; fi
+  if [ -n "$(falt "$rot" fel)" ]; then underkant modell "hämtningen gav felet $(falt "$rot" fel)"; avsluta_app; return; fi
+  if [ ! -f "$sv" ]; then underkant modell "kb-whisper-large.bin finns inte"; avsluta_app; return; fi
+  if [ "$(stat -f %z "$sv")" != "$vantad" ]; then underkant modell "storleken $(stat -f %z "$sv") är inte serverns $vantad"; avsluta_app; return; fi
+  if ls "$MODELLER"/*.del >/dev/null 2>&1; then underkant modell ".del-fil finns kvar"; avsluta_app; return; fi
+  echo "  modell: kb-whisper-large.bin $(stat -f %z "$sv") byte, som serverns Content-Length"
+
+  # Ett andra anrop avbryts efter tio sekunder: ingen färdig fil skapas eller förstörs.
+  fore="$(stat -f '%z %m' "$sv")"
+  if [ -f "$en" ]; then echo "  modell: den engelska modellen finns redan; avbrottsprovet hoppas över"; else
+    open "tscribe://hamta-modell?sprak=en"; sleep 10; open "tscribe://avbryt"
+    if ! vanta_pa "$rot" redo 30; then underkant modell "avbrottet nådde inte redo"; avsluta_app; return; fi
+    if [ -f "$en" ]; then underkant modell "en färdig engelsk modell skapades trots avbrottet"; avsluta_app; return; fi
+    efter="$(stat -f '%z %m' "$sv")"
+    if [ "$fore" != "$efter" ]; then underkant modell "den svenska modellen ändrades av avbrottet"; avsluta_app; return; fi
+    if ls "$MODELLER"/*.del >/dev/null 2>&1; then underkant modell ".del-fil finns kvar efter avbrottet"; avsluta_app; return; fi
+    # Återupptagning (att verifiera i 6.2): starta igen och se om servern fortsätter där den slutade.
+    open "tscribe://hamta-modell?sprak=en"; sleep 6; open "tscribe://avbryt"; vanta_pa "$rot" redo 30
+    aterupptog="$(grep 'återupptog vid' "$HOME/Library/Logs/TScribe/tscribe.log" | tail -1)"
+    echo "  modell: återupptagning: ${aterupptog:-ingen rad om återupptagning i loggen}"
+  fi
+  avsluta_app
+  godkant modell
+  rm -rf "$rot"
+}
+
 # pmset -g assertions: en rad för TScribe under inspelning och ingen efteråt (avsnitt 4).
 VAKEN_UNDER=""; VAKEN_EFTER=""
 vaken_under() { sleep 2; pmset -g assertions | grep -c 'TScribe spelar in' >/dev/null && VAKEN_UNDER=ja || VAKEN_UNDER=nej; }
@@ -214,6 +250,7 @@ for f in "${FALL[@]}"; do
     ombyggd) fall_ombyggd ;;
     namn) fall_namn ;;
     vaken) fall_vaken ;;
+    modell) fall_modell ;;
     dodad) fall_dodad ;;
     *) underkant "$f" "okänt fall" ;;
   esac
