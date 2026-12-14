@@ -769,7 +769,7 @@ Upplägget fungerar med båda. Skillnaderna:
 
 Ägarens beslut: varje dator bygger appen själv, med ett enda kommando. Det kostar ingenting, kräver inget Apple-utvecklarkonto och ingen notarisering. Varje dator behöver kommandoradsverktygen och Homebrew, får sitt eget självsignerade certifikat och uppdateras genom att kommandot körs igen eller från en menyrad i appen (10.9).
 
-Antaganden, som ägaren inte har svarat på: alla datorerna är Apple Silicon-Macar med macOS 14 eller senare, och transkript, ordlistor och inställningar finns per dator och delas inte.
+Ägaren har också bestämt: alla datorerna är Apple Silicon-Macar med macOS 14 eller senare, och transkript, ordlistor och inställningar finns per dator och delas inte.
 
 Varför det fungerar utan notarisering: en app som byggs på datorn där den körs har inte den karantänmärkning som nedladdade appar får, så Gatekeeper prövar den inte **(att verifiera på Macen, steg 20)**.
 
