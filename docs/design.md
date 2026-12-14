@@ -242,7 +242,11 @@ let ut = AVAssetReaderAudioMixOutput(audioTracks: ljudspar, audioSettings: [
 brew install whisper-cpp
 ```
 
-Programmet heter `whisper-cli` och hamnar i `/opt/homebrew/bin/whisper-cli` **(att verifiera på Macen: formelns namn, programmets namn och att bygget har Metal påslaget)**. En app som startas från Finder ärver inte skalets `PATH`, så appen letar på fasta platser i den här ordningen:
+Programmet heter `whisper-cli` och hamnar i `/opt/homebrew/bin/whisper-cli`.
+
+*Utfall på Macen, steg 0 (2026-12-14, macOS 26.5):* `brew install whisper-cpp` fungerar, men formeln har bytt namn till **`whisper.cpp`**; det gamla namnet godtas som alias och ger varningen `Formula whisper-cpp was renamed to whisper.cpp.` på stderr. Installerad version 1.9.6. `/opt/homebrew/bin/whisper-cli` är en länk till `../Cellar/whisper.cpp/1.9.6/bin/whisper-cli`, alltså ligger Cellar-mappen under `whisper.cpp`, inte `whisper-cpp` (gäller sökvägen i 6.7). Grafikkortsdelen kommer från formeln `ggml` (1.2.0), som har `libggml-metal.so`; hjälptexten har `--no-gpu` (av som standard) och `--flash-attn` (på som standard). En app
+
+ som startas från Finder ärver inte skalets `PATH`, så appen letar på fasta platser i den här ordningen:
 
 1. Sökvägen i inställningen `whisperSokvag`, om den är satt (dold inställning, sätts med `defaults write`).
 2. Sökvägen i inställningen `whisperReserv`, om den är satt. Appen sätter den själv när en ny version inte klarar kontrollen (6.7).
@@ -260,6 +264,7 @@ På ägarens första Mac installeras programmet i byggsteg 0. På övriga datore
 
 - Engelska: adressens form och modellnamnet är hämtade ur whisper.cpp:s `download-ggml-model.sh`, storleken ur dess README. Minnesbehovet anges där till cirka 3,9 GB.
 - Svenska: filnamnet, adressen och storleken är **att verifiera på Macen**. Öppna `https://huggingface.co/KBLab/kb-whisper-large/tree/main` och läs av namnet på ggml-filen. Där väntas också en kvantiserad variant, `ggml-model-q5_0.bin` på cirka 1,1 GB; den används inte i första hand (se 6.6).
+- *Utfall på Macen, steg 0 (2026-12-14):* förrådet har exakt två ggml-filer, `ggml-model.bin` och `ggml-model-q5_0.bin`. Adresserna i tabellen svarar `HTTP 200` efter en omdirigering till Hugging Faces CDN. Storlekar enligt `Content-Length` i det slutliga svaret: `ggml-model.bin` 3 095 033 483 byte (3,1 GB), `ggml-model-q5_0.bin` 1 081 140 203 byte, `ggml-large-v3.bin` 3 095 033 483 byte (3,1 GB = 2,9 GiB). Det första svaret, omdirigeringen, har ingen `Content-Length` för filen utan `x-linked-size` med samma tal; kontrollen efter hämtning ska alltså använda det slutliga svarets längd. Båda svarar `accept-ranges: bytes`, så återupptagning bör gå (prövas i steg 7).
 - Plats: `~/Library/Application Support/TScribe/Modeller/`.
 - Hämtning: `URLSession` med nedladdningsuppgift till `<namn>.bin.del`, som döps om när den är hel. En avbruten hämtning återupptas med `resumeData` om servern stöder det **(att verifiera på Macen)**, annars börjar den om.
 - Kontroll efter hämtning: filens storlek är lika med serverns `Content-Length`, och filen börjar med ggml-formatets kännetecken (fyra byte, `lmgg` läst som text) **(att verifiera på Macen)**. Faller kontrollen tas filen bort och felet visas.
@@ -299,6 +304,8 @@ Appen startar `whisper-cli` med `Process`, med argumenten som en lista. Inget sk
 | `--carry-initial-prompt` | Skicka med prompten till varje 30-sekundersfönster | Utan flaggan påverkar ordlistan bara den första halvminuten. Utelämnas tillsammans med `--prompt`. |
 
 Flaggorna är kontrollerade mot `cli.cpp` på `master`. Homebrews version kan vara äldre: **att verifiera på Macen** med `whisper-cli --help` att `--carry-initial-prompt` finns. Saknas den: uppdatera med `brew upgrade whisper-cpp`. Finns den ändå inte utelämnas flaggan och ordlistan verkar då bara i början.
+
+*Utfall på Macen, steg 0:* Homebrews `whisper-cli` 1.9.6 har alla flaggor ovan, också `--carry-initial-prompt`, och dessutom `--suppress-nst` (6.6) och `--version`. `whisper-cli --help` ger avslutskod 0.
 
 Grafikkort (Metal) och flash attention är påslagna som standard och rörs inte.
 
@@ -755,7 +762,7 @@ Upplägget fungerar med båda. Skillnaderna:
 |---|---|---|
 | Bygga, signera, köra | Ja, med `skript/bygg.sh` | Ja, med samma skript |
 | Redigera och felsöka | Valfri redigerare; felsökning med loggfilen och `log stream` | `Package.swift` kan öppnas i Xcode för redigering och kodkomplettering. Bygget för körning görs ändå med skriptet. |
-| Tester på nivå 1 (`swift test`) | Osäkert **(att verifiera på Macen)**. Byggsteg 0 prövar det; reservvägarna står i 14.2. | Ja |
+| Tester på nivå 1 (`swift test`) | Ja, med `skript/test.sh` (utfall i steg 0, se 14.2). | Ja |
 | Ikoner | Menyikonen är en SF-symbol. Appikon behövs inte utan Dock-ikon. Inga bildkataloger (`.xcassets`) används, eftersom de kräver Xcode. | Samma |
 | Makron | `@Observable` och `#Preview` undviks; tillståndet hålls i en `ObservableObject` med `@Published`. | Samma kod |
 
@@ -1105,6 +1112,7 @@ say -v Samantha -o klipp-en.aiff "<engelsk provtext>"
 
 - Provtexterna ligger i `Tests/TScribeKarnaTests/Provtexter.swift`: två olika svenska (A och B; A är den som avses där inget annat sägs) och en engelsk, vardera cirka 40 sekunder tal, vanliga ord, inga siffror, inga förkortningar och inga egennamn.
 - Rösternas namn och att de är installerade är **att verifiera på Macen** med `say -v '?'`. Saknas en svensk röst: be ägaren hämta en i Systeminställningar ▸ Hjälpmedel ▸ Talat innehåll.
+- *Utfall på Macen, steg 0:* `Alva` (sv_SE) och `Samantha` (en_US) finns båda. Namnen ovan gäller.
 - Jämförelsen görs av `Textjamforelse`: gemener, skiljetecken bort, blanktecken hopslagna, därefter andelen felaktiga ord (insatta, strukna och utbytta ord delat med antalet ord i facit). Testet godkänns vid högst 0,15. Gränsen är en uppskattning för syntetiskt tal, **att verifiera på Macen**; anteckna det uppmätta värdet och sätt gränsen strax över.
 
 ### 14.2 Nivå 1 – utan fångst
@@ -1112,7 +1120,7 @@ say -v Samantha -o klipp-en.aiff "<engelsk provtext>"
 Körs med `swift test`. Testerna skrivs med Swift Testing (`import Testing`). Byggsteg 0 prövar om `swift test` fungerar på Macen:
 
 - **Full Xcode:** fungerar.
-- **Bara kommandoradsverktygen:** osäkert, **att verifiera på Macen**. Fungerar det inte finns två vägar. Antingen installerar ägaren Xcode (gratis i App Store, över 10 GB). Eller så flyttas kontrollerna till ett körbart mål `tscribe-prov` som kör dem i tur och ordning och ger avslutskod 0 eller 1; `swift run tscribe-prov` ersätter då `swift test` i alla steg.
+- **Bara kommandoradsverktygen:** *utfall på Macen, steg 0:* ägarens Mac har bara kommandoradsverktygen (Swift 6.3.3). Ramverket `Testing` finns där (`/Library/Developer/CommandLineTools/Library/Developer/Frameworks/Testing.framework`) men ligger utanför sökvägen, så ett naket `swift test` ger `no such module 'Testing'`. Med ramverkets mapp utpekad för kompilatorn och länkaren fungerar det, och ett test som faller ger avslutskod 1. **`skript/test.sh` gör det och ersätter `swift test` i alla steg** (se Avvikelser). De två vägarna nedan behövs alltså inte. Ursprunglig text: osäkert. Fungerar det inte finns två vägar. Antingen installerar ägaren Xcode (gratis i App Store, över 10 GB). Eller så flyttas kontrollerna till ett körbart mål `tscribe-prov` som kör dem i tur och ordning och ger avslutskod 0 eller 1; `swift run tscribe-prov` ersätter då `swift test` i alla steg.
 
 | Test | Vad det prövar | Hur |
 |---|---|---|
@@ -1577,3 +1585,17 @@ Manuellt prov, av ägaren vid den andra datorn, med README som enda hjälp:
 5. **Per dator.** Bolaget och ordlistan från prov 2 finns inte på den första datorn, och den första datorns bolag finns inte på den andra.
 
 Ägaren behövs för: alla fem, och för den andra datorn. Datorns lösenord, inloggningen på GitHub och klicket som ger inspelningsbehörigheten kan bara ägaren ge.
+
+## Avvikelser
+
+Val som inte står i designen, eller där Macen inte betedde sig som designen sa. Nyast sist.
+
+### Steg 0 (2026-12-14)
+
+Macen: macOS 26.5 (25F71), arm64, bara kommandoradsverktygen (`/Library/Developer/CommandLineTools`), Swift 6.3.3, Homebrew fanns, cirka 77 GB ledigt. Följder enligt steg 0 punkt 1: påminnelsen i 2.1 är aktuell (15 eller senare), extrasteg A är möjligt (14.2 eller senare), och `CATapDescription.bundleIDs` finns (26 eller senare).
+
+- **`skript/test.sh` i stället för ett naket `swift test`.** Med bara kommandoradsverktygen hittar inte `swift test` ramverket Swift Testing, fast det finns installerat (14.2). Skriptet pekar ut ramverkets mapp med `-Xswiftc -F`, `-Xlinker -F` och `-Xlinker -rpath` utifrån `xcode-select -p` och skickar övriga argument vidare till `swift test`. Valt framför de två vägarna i 14.2 eftersom testerna då förblir vanliga Swift Testing-tester, ingen Xcode på över 10 GB behövs och inget eget testprogram behöver underhållas. Med full Xcode finns ramverket på sökvägen och flaggorna gör ingen skada. Överallt där dokumentet säger `swift test` avses `skript/test.sh`.
+- **Formeln heter nu `whisper.cpp`.** `brew install`, `brew outdated` och `brew list` godtar fortfarande `whisper-cpp`, men svaren innehåller det nya namnet (`whisper.cpp 1.9.6`) och stderr en varning om namnbytet. `Brew` (steg 19) ska därför godta båda namnen i svaren och inte räkna varningen som fel. Anropen i designen behålls med `whisper-cpp` tills vidare, eftersom aliaset fungerar; byts de mot `whisper.cpp` sker det i steg 19. Cellar-sökvägen i 6.7 är `/opt/homebrew/Cellar/whisper.cpp/<version>/`.
+- **Storleken på den engelska modellen.** Filen är 3 095 033 483 byte, alltså 3,1 GB eller 2,9 GiB. Texterna som användaren ser (`… för engelska (2,9 GB)`) står ordagrant i designen och behålls; den svenska texten säger 3,1 GB om en fil av exakt samma storlek. Ägaren kan välja att rätta den engelska texten till 3,1 GB.
+- **`Package.swift` har i steg 0 bara kärnan och dess tester.** Målen för appen och hjälpprogrammen läggs till i steg 1 och 3, som designen säger. Lägsta plattform är macOS 14 redan nu.
+- **`.gitignore`** utesluter byggresultat (`.build/`, `bygge/`), modellfiler, ljudfiler och certifikatfiler, så att de inte kan checkas in av misstag.

@@ -1,0 +1,12 @@
+.build/
+bygge/
+*.bin
+*.bin.del
+*.aiff
+*.wav
+*.m4a
+*.mov
+*.caf
+*.p12
+*.pem
+.DS_Store
