@@ -365,6 +365,7 @@ Det här är uppskattningar, inte mätningar. Byggsteg 9 mäter. *Första siffro
 - KB-Whisper large har samma uppbyggnad som Whisper large-v3 **(att verifiera på Macen)**, så de två modellerna bör gå lika fort.
 - 30 minuter är 60 fönster om 30 sekunder. Med Metal på en M1 Pro bör ett fönster ta ungefär 4–9 sekunder med strålbredd 5 (kodare 1,5–2,5 sekunder, resten avkodare). Det ger **4–9 minuter**, plus en halv minut för att läsa in modellen.
 - Bedömning: **realistiskt för båda modellerna, men utan stor marginal.** Tal med mycket text per minut ligger i den övre änden.
+- *Förhandsmätning i steg 9 (2026-12-14, M1 Pro med 8 prestandakärnor och 2 effektivitetskärnor, 16 GB):* 30,3 minuter upprepat syntetiskt tal (text A med Alva) transkriberades på **5,7 minuter**, 0,19 × realtid, med flaggorna i 6.3 oförändrade (`-t 6 -bs 5 -bo 5`). Ur whisper-loggen: inläsning av modellen 1,8 s, kodaren 0,82 s per fönster (61 fönster), strålsökningens avkodning 262 s, totalt 340 s. Kodaren går alltså fortare än uppskattningen ovan; det mesta av tiden är avkodningen. Ingen av åtgärderna i listan nedan behövs. Det riktiga måttet tas på en sändning i steg 16.
 - Om mätningen hamnar över 10 minuter, pröva i den här ordningen och mät om efter varje:
   1. `-bs 2 -bo 2` (smalare sökning, något sämre text).
   2. `-bs 1` (girig avkodning).
@@ -1687,3 +1688,8 @@ Macen: macOS 26.5 (25F71), arm64, bara kommandoradsverktygen (`/Library/Develope
 - **`TScribeSkrivprov jamfor`** räknar andelen felaktiga ord åt kedjeprovet med samma `Textjamforelse` som testerna.
 - **`kedjeprov.sh`**: `hel` går nu hela vägen och jämför texten med facit; nya fall `bara-appen` (afplay spelar det engelska klippet samtidigt; orden shopkeepers, baker, children, neighbours och river får inte finnas i transkriptet) och `avbryt`. Spelaren startas nu med en väntan tills dess process finns, eftersom ScreenCaptureKit annars ibland inte hittade den direkt efter en ombyggnad.
 - **Ägarens prov** med fem minuter riktigt svenskt tal: texten är begriplig och tiderna i srt-filen stämmer.
+
+### Steg 9 (2026-12-14)
+
+- **Tidsraden i `tscribe.log`:** efter varje lyckad transkribering skrivs en rad `Tider för <mapp>: ljud N min, ompackning X s, omvandling Y s, whisper-cli Z s (Q × realtid)`. Det är den raden steg 16 läser.
+- **Förhandsmätningen är ett test som bara körs på begäran,** eftersom den tar sex minuter: `TSCRIBE_TIDSMATNING=1 skript/test.sh --filter TidsmatningTest`. Annars hoppas det över och säger det. Resultatet står i 6.6.

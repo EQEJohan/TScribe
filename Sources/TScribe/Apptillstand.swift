@@ -131,11 +131,12 @@ final class Apptillstand: ObservableObject {
         await fangst.stoppa()
         await stangFil(mapp)
         let slutmapp = await efterStopp(mapp: mapp, start: start, namn: val.namn)
+        let ompackning = ompackningstid
         inspelning = .vilar
         guard skaTranskriberas else { vakenhet.slappa(); skrivTillstand(); return }
         // Jobbet: modellen om den saknas, omvandlingen, whisper-cli (7.2). Görs här tills kön finns (steg 14).
         // Ett jobb behåller det språk som gällde när stoppet bekräftades.
-        await transkribera(mapp: slutmapp, sprak: val.sprak)
+        await transkribera(mapp: slutmapp, sprak: val.sprak, ompackning: ompackning)
     }
 
     // MARK: Jobbet (7.2, avsnitt 5 och 6)
@@ -152,10 +153,12 @@ final class Apptillstand: ObservableObject {
         }
     }
     @Published private(set) var jobb: Jobb?
+    /// Tiden för den senaste ompackningen, för tidsraden i loggen (steg 9).
+    private var ompackningstid: Double?
     private var transkriberare: Transkriberare?
     private var jobbAvbrutet = false
 
-    private func transkribera(mapp: URL, sprak: String) async {
+    private func transkribera(mapp: URL, sprak: String, ompackning: Double? = nil) async {
         jobbAvbrutet = false
         senasteFel = nil
         let modell = Modell.forSprak(sprak)
@@ -183,8 +186,12 @@ final class Apptillstand: ObservableObject {
         let wav = mapp.appendingPathComponent(Inspelningsmapp.ljud16k)
         let kalla = FileManager.default.fileExists(atPath: m4a.path) ? m4a : mov
         var borjan = Date()
+        var ljudlangd = 0.0
+        var omvandling = 0.0
         do {
             let langd = try await Omvandlare.omvandla(kalla, till: wav)
+            ljudlangd = langd
+            omvandling = Date().timeIntervalSince(borjan)
             Logg.skriv(String(format: "Omvandlad till 16 kHz: %.1f s ljud på %.1f s", langd, Date().timeIntervalSince(borjan)))
         } catch {
             Logg.skriv("Omvandlingen till 16 kHz misslyckades: \(error)")
@@ -215,7 +222,13 @@ final class Apptillstand: ObservableObject {
             try? FileManager.default.removeItem(at: wav)
             let txt = mapp.appendingPathComponent(Inspelningsmapp.transkriptText)
             senastKlar = txt
-            Logg.skriv(String(format: "Transkriberat %@ på %.1f s", mapp.lastPathComponent, Date().timeIntervalSince(borjan)))
+            let whisper = Date().timeIntervalSince(borjan)
+            Logg.skriv(String(format: "Transkriberat %@ på %.1f s", mapp.lastPathComponent, whisper))
+            // Tidsraden (steg 9): ompackning, omvandling och whisper-cli var för sig, och ljudets längd.
+            Logg.skriv(String(format: "Tider för %@: ljud %.1f min, ompackning %@, omvandling %.1f s, whisper-cli %.1f s (%.2f × realtid)",
+                              mapp.lastPathComponent, ljudlangd / 60,
+                              ompackning.map { String(format: "%.1f s", $0) } ?? "–", omvandling, whisper,
+                              ljudlangd > 0 ? whisper / ljudlangd : 0))
             // Notisen och Senaste transkript kommer i steg 10.
         } catch Transkriberare.Fel.avbruten {
             try? FileManager.default.removeItem(at: wav)
@@ -261,10 +274,12 @@ final class Apptillstand: ObservableObject {
     /// Ompackningen (3.3 punkt 2–3) och omdöpningen. Misslyckas ompackningen ligger inspelning.mov kvar
     /// och används som källa senare (avsnitt 11). Ger mappens sökväg efteråt.
     private func efterStopp(mapp: URL, start: Date, namn: String?) async -> URL {
+        ompackningstid = nil
         if FileManager.default.fileExists(atPath: mapp.appendingPathComponent(Inspelningsmapp.inspelning).path) {
             let borjan = Date()
             do {
                 let r = try await Ompackare.packaOm(mapp: mapp)
+                ompackningstid = Date().timeIntervalSince(borjan)
                 Logg.skriv(String(format: "Ompackad till ljud.m4a: %.1f s ljud på %.1f s%@", r.langd,
                                   Date().timeIntervalSince(borjan), r.kodadesOm ? " (omkodad)" : ""))
             } catch {
