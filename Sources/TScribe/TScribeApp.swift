@@ -26,10 +26,19 @@ final class Appdelegat: NSObject, NSApplicationDelegate {
         for url in urls { tillstand.hantera(url) }
     }
 
-    /// Stänger filen ordentligt innan appen går ner (7.4). Frågan vid Avsluta kommer i steg 5.
+    /// Frågar först om en inspelning pågår, och stänger då filen ordentligt innan appen går ner (7.4).
+    /// I provläge visas ingen fråga.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if avslutAvklarat { return .terminateNow }
         guard case .spelarIn = tillstand.inspelning else { return .terminateNow }
+        if tillstand.provlage == nil {
+            let ruta = NSAlert()
+            ruta.messageText = "En inspelning pågår. Om du avslutar sparas ljudet, men det transkriberas inte nu."
+            ruta.addButton(withTitle: "Avsluta")
+            ruta.addButton(withTitle: "Fortsätt")
+            NSApp.activate(ignoringOtherApps: true)
+            guard ruta.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
+        }
         Task {
             await tillstand.avslutas()
             avslutAvklarat = true

@@ -23,9 +23,8 @@ struct Meny: View {
             if tillstand.tyst {
                 Label("Inget ljud från \(app) de senaste 20 sekunderna", systemImage: "exclamationmark.triangle")
             }
-            // Tillfällig rad; ersätts av Stoppa och transkribera… i steg 5.
-            Button("Stoppa") {
-                Task { await tillstand.stoppa() }
+            Button("Stoppa och transkribera…") {
+                tillstand.visaStoppdialog()
             }
         }
 

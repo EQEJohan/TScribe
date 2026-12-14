@@ -110,20 +110,72 @@ final class Apptillstand: ObservableObject {
     }
 
     /// Stoppar och stänger filen. I steg 3 inget mer; ompackningen kommer i steg 5.
-    func stoppa() async {
-        guard case let .spelarIn(mapp, _) = inspelning else { return }
+    /// Stoppar: stänger filen, packar om den till ljud.m4a (3.3) och döper om mappen efter namnet (9.1).
+    /// Bolag, ordlista och språk tas emot men används först i steg 11.
+    func stoppa(_ val: Stoppval = Stoppval()) async {
+        guard case let .spelarIn(mapp, start) = inspelning else { return }
+        stoppdialog?.stang()
+        stoppdialog = nil
         inspelning = .stoppar
         await fangst.stoppa()
         await stangFil(mapp)
+        _ = await efterStopp(mapp: mapp, start: start, namn: val.namn)
         inspelning = .vilar
         skrivTillstand()
     }
 
+    /// Ompackningen (3.3 punkt 2–3) och omdöpningen. Misslyckas ompackningen ligger inspelning.mov kvar
+    /// och används som källa senare (avsnitt 11). Ger mappens sökväg efteråt.
+    private func efterStopp(mapp: URL, start: Date, namn: String?) async -> URL {
+        if FileManager.default.fileExists(atPath: mapp.appendingPathComponent(Inspelningsmapp.inspelning).path) {
+            let borjan = Date()
+            do {
+                let r = try await Ompackare.packaOm(mapp: mapp)
+                Logg.skriv(String(format: "Ompackad till ljud.m4a: %.1f s ljud på %.1f s%@", r.langd,
+                                  Date().timeIntervalSince(borjan), r.kodadesOm ? " (omkodad)" : ""))
+            } catch {
+                Logg.skriv("Ompackningen till m4a misslyckades, inspelning.mov behålls: \(error)")
+            }
+        }
+        let onskat = Mappnamn.namn(start: start, namn: namn)
+        guard onskat != mapp.lastPathComponent else { return mapp }
+        let foralder = mapp.deletingLastPathComponent()
+        let ny = foralder.appendingPathComponent(Mappnamn.ledigt(onskat, i: foralder, utom: mapp), isDirectory: true)
+        do {
+            try FileManager.default.moveItem(at: mapp, to: ny)
+            Logg.skriv("Mappen döptes om till \(ny.lastPathComponent)")
+            return ny
+        } catch {
+            Logg.skriv("Mappen kunde inte döpas om till \(ny.lastPathComponent): \(error)")
+            return mapp
+        }
+    }
+
+    // MARK: Stoppdialogen (7.3)
+
+    private var stoppdialog: Stoppdialog?
+
+    /// Öppnar stoppdialogen. Inspelningen fortsätter medan den är öppen.
+    func visaStoppdialog() {
+        guard case let .spelarIn(_, start) = inspelning else { return }
+        if let stoppdialog { stoppdialog.visa(); return }
+        let d = Stoppdialog(start: start, sprak: Installningar.sprak, tidigareBolag: []) { [weak self] val in
+            guard let self else { return }
+            self.stoppdialog = nil
+            if let val { Task { await self.stoppa(val) } }
+        }
+        stoppdialog = d
+        d.visa()
+    }
+
     /// Strömmen stoppades av systemet, till exempel när den inspelade appen avslutades (11).
     private func avbruten(_ fel: Error?) async {
-        guard case let .spelarIn(mapp, _) = inspelning else { return }
+        guard case let .spelarIn(mapp, start) = inspelning else { return }
+        stoppdialog?.stang()
+        stoppdialog = nil
         inspelning = .stoppar
         await stangFil(mapp)
+        _ = await efterStopp(mapp: mapp, start: start, namn: nil)
         inspelning = .vilar
         skrivTillstand()
     }
@@ -207,7 +259,9 @@ final class Apptillstand: ObservableObject {
         case "spela-in":
             Task { await spelaIn(paketID: k.parametrar["paket"] ?? Installningar.fangstPaketID) }
         case "stoppa":
-            Task { await stoppa() }
+            let p = k.parametrar
+            Task { await stoppa(Stoppval(namn: p["namn"], bolag: p["bolag"], ordlista: p["ordlista"],
+                                         sprak: p["sprak"] ?? Installningar.sprak)) }
         case "avsluta":
             NSApp.terminate(nil)
         default:
@@ -249,4 +303,12 @@ enum Appnamn {
         }
         return paketID
     }
+}
+
+/// Det som stoppdialogen, eller provlägets stoppa, skickar med (7.3).
+struct Stoppval {
+    var namn: String?
+    var bolag: String?
+    var ordlista: String?
+    var sprak: String = Installningar.sprak
 }

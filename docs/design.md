@@ -193,7 +193,7 @@ skrivare.startWriting()
 ### 3.3 Vid stopp: ompackning till m4a
 
 1. `ingang.markAsFinished()` och `await skrivare.finishWriting()`.
-2. `AVAssetExportSession` med `AVAssetExportPresetPassthrough` och `outputFileType = .m4a` skriver `ljud.m4a`. Ljudet kodas inte om, så det tar några sekunder **(att verifiera på Macen: att genomsläpp från fragmenterad .mov till .m4a godtas)**. Reservväg: förinställningen `AVAssetExportPresetAppleM4A`, som kodar om.
+2. `AVAssetExportSession` med `AVAssetExportPresetPassthrough` och `outputFileType = .m4a` skriver `ljud.m4a`. Ljudet kodas inte om, så det tar några sekunder **(att verifiera på Macen: att genomsläpp från fragmenterad .mov till .m4a godtas)**. Reservväg: förinställningen `AVAssetExportPresetAppleM4A`, som kodar om. *Utfall på Macen, steg 5:* genomsläppet godtas, både för en ordentligt stängd fil och för en fil efter `SIGKILL`; längden blir exakt densamma, och det tar en bråkdel av en sekund för 40 sekunder ljud. Reservvägen finns kvar i koden men har inte behövts.
 3. När `ljud.m4a` finns och har samma längd som källan (±1 sekund) tas `inspelning.mov` bort.
 
 ### 3.4 Efter ett avbrott
@@ -1646,3 +1646,12 @@ Macen: macOS 26.5 (25F71), arm64, bara kommandoradsverktygen (`/Library/Develope
 - **Tillståndsfilen** har två fält utöver 14.3: `avbrutna` (sökvägarna till de avbrutna mappar som hittades vid start, 3.4) och `tyst` (tystnadsvakten är utlöst). Kedjeprovets `dodad` läser `avbrutna`.
 - **Vakenheten släpps vid stopp** tills transkriberingen finns (steg 8); därefter släpps den när transkriberingen är klar, som avsnitt 4 säger.
 - **`kedjeprov.sh`** har fått fallen `vaken` och `dodad` (första halvan, och dessutom att mappen hittas som avbruten vid nästa start). Utfall på Macen: `pmset -g assertions` visar `PreventUserIdleSystemSleep named: "TScribe spelar in"` under inspelning och ingenting efteråt (avsnitt 4 bekräftat). Efter `pkill -9` vid 20 sekunder gick 15,96 sekunder att läsa.
+
+### Steg 5 (2026-12-14)
+
+- **Stoppdialogen är ett SwiftUI-fönster** i ett `NSWindow` på flytande nivå, med `NSComboBox` för bolaget (7.3). Bolagslistan är tom tills `Bolagsregister` finns i steg 11. Fält 3 följer bolagets namn så länge det inte har ändrats för hand, redan nu. Ordlistefältet tar inte emot fler än 600 tecken. Bolag, ordlista och språk skickas med till stoppet men används först i steg 11.
+- **Fönstrets stängningsknapp betyder Fortsätt spela in,** liksom Esc. Inget stoppas utan att du har valt Stoppa och transkribera.
+- **Ompackningen görs också när strömmen stoppas av systemet,** och vid Avsluta. En sådan mapp får inget nytt namn och ligger kvar som avbruten (`ljud.m4a` utan transkript) tills steg 13 tar upp den.
+- **Omdöpningen görs efter ompackningen,** med `Mappnamn.ledigt(…, utom:)` så att en mapp aldrig krockar med sig själv. Misslyckas den behåller mappen klockslaget och felet loggas.
+- **Frågan vid Avsluta** (7.4) visas bara utanför provläge. I provläge stänger `avsluta` filen och packar om den utan fråga.
+- **`kedjeprov.sh`** har fått fallet `namn`: `namn=Prov/ett` ger `<datum>_Prov-ett`, utan namn blir det `<datum>_<TT.MM>`, och `avsluta` under inspelning lämnar `ljud.m4a` och ingen `inspelning.mov`. `hel` kontrollerar nu att mappen heter `<datum>_Kedjeprov` och bara innehåller `ljud.m4a`.

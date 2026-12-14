@@ -4,8 +4,9 @@
 #
 #   skript/kedjeprov.sh [fall …]     utan fall körs alla som hör till grundprovet
 #
-# Fall hittills: hel (förenklad: slutar vid stängd fil), ombyggd, vaken och dodad (första halvan:
-# filen efter pkill -9, och att den hittas som avbruten vid nästa start).
+# Fall hittills: hel (förenklad: slutar vid ljud.m4a), namn (namnen på mapparna och avsluta under
+# inspelning), ombyggd, vaken och dodad (första halvan: filen efter pkill -9, och att den hittas som
+# avbruten vid nästa start).
 # Förutsättning: ägaren har godkänt inspelningsbehörigheten för TScribe.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -79,18 +80,20 @@ fall_hel() {
   # Vänta tills spelaren är klar (klippet + väntan + marginal).
   for _ in $(seq 1 $((klipplangd + 20))); do pgrep -x TScribeSpelare >/dev/null || break; sleep 1; done
   sleep 1
-  open "tscribe://stoppa"
-  if ! vanta_pa "$rot" redo 20; then underkant "$namn" "stoppet nådde inte redo"; avsluta_app; return; fi
+  open "tscribe://stoppa?namn=Kedjeprov"
+  if ! vanta_pa "$rot" redo 30; then underkant "$namn" "stoppet nådde inte redo"; avsluta_app; return; fi
   [ -n "${EFTER_STOPP:-}" ] && "$EFTER_STOPP" "$rot"
   avsluta_app
 
-  mapp="$(find "$rot/Transkriberingar" -mindepth 1 -maxdepth 1 -type d | head -1)"
-  if [ -z "$mapp" ] || [ ! -f "$mapp/inspelning.mov" ]; then underkant "$namn" "inspelning.mov saknas"; return; fi
-  m="$(verktyg mat "$mapp/inspelning.mov")"
+  mapp="$rot/Transkriberingar/$(date +%Y-%m-%d)_Kedjeprov"
+  if [ ! -d "$mapp" ]; then underkant "$namn" "mappen heter inte <datum>_Kedjeprov: $(ls "$rot/Transkriberingar")"; return; fi
+  if [ -e "$mapp/inspelning.mov" ]; then underkant "$namn" "inspelning.mov finns kvar"; return; fi
+  if [ "$(ls "$mapp")" != "ljud.m4a" ]; then underkant "$namn" "mappen innehåller annat än ljud.m4a: $(ls "$mapp" | tr '\n' ' ')"; return; fi
+  m="$(verktyg mat "$mapp/ljud.m4a")"
   l="$(echo "$m" | awk '/^LANGD/ { print $2 }')"
   db="$(echo "$m" | awk '/^LANGD/ { print $6 }')"
   echo "  $namn: klippet $klipplangd s, inspelningen: $m"
-  if [ -z "$l" ]; then underkant "$namn" "inspelning.mov går inte att läsa: $m"; return; fi
+  if [ -z "$l" ]; then underkant "$namn" "ljud.m4a går inte att läsa: $m"; return; fi
   # Inspelningen börjar före klippet (spelaren väntar 3 s) och slutar någon sekund efter det.
   if ! awk -v l="$l" -v k="$klipplangd" 'BEGIN { exit !(l >= k && l <= k + 12) }'; then
     underkant "$namn" "längden $l s stämmer inte med klippets $klipplangd s"; return
@@ -113,6 +116,48 @@ fall_ombyggd() {
   local fore_antal=$UNDERKANDA
   fall_hel "ombyggd (hel efter ombyggnad)"
   if [ $UNDERKANDA -eq $fore_antal ]; then godkant ombyggd; else underkant ombyggd "hel gick inte igenom efter ombyggnad"; fi
+}
+
+# Kort inspelning av spelaren: spela_in_kort <rot> <klipp> <stoppkommando>. Ger 1 om något inte nåddes.
+spela_in_kort() {
+  local rot="$1" klipp="$2" stopp="$3"
+  open -n "$SPELARE" --args "$klipp"
+  sleep 1
+  open "tscribe://spela-in?paket=$SPELARE_ID"
+  vanta_pa "$rot" spelarIn 15 || { pkill -x TScribeSpelare; return 1; }
+  sleep 6
+  open "$stopp"
+  pkill -x TScribeSpelare
+}
+
+# Namnen på mapparna (9.1) och Avsluta under inspelning (7.4).
+fall_namn() {
+  local rot klipp idag t mapp
+  rot="$(mktemp -d /tmp/tscribe-prov.XXXXXX)"
+  klipp="$(skapa_klipp "$rot" sv-a Alva)"
+  idag="$(date +%Y-%m-%d)"
+  t="$rot/Transkriberingar"
+  if ! starta_app "$rot"; then underkant namn "appen nådde inte redo i provläge"; return; fi
+
+  spela_in_kort "$rot" "$klipp" "tscribe://stoppa?namn=Prov/ett" && vanta_pa "$rot" redo 30 \
+    || { underkant namn "inspelningen med namn=Prov/ett gick inte igenom"; avsluta_app; return; }
+  if [ ! -f "$t/${idag}_Prov-ett/ljud.m4a" ]; then underkant namn "namn=Prov/ett gav inte ${idag}_Prov-ett: $(ls "$t")"; avsluta_app; return; fi
+
+  spela_in_kort "$rot" "$klipp" "tscribe://stoppa" && vanta_pa "$rot" redo 30 \
+    || { underkant namn "inspelningen utan namn gick inte igenom"; avsluta_app; return; }
+  mapp="$(ls "$t" | grep -E "^${idag}_[0-9]{2}\.[0-9]{2}( [0-9]+)?$" | head -1)"
+  if [ -z "$mapp" ] || [ ! -f "$t/$mapp/ljud.m4a" ]; then underkant namn "utan namn blev det inte <datum>_<TT.MM>: $(ls "$t" | tr '\n' ' ')"; avsluta_app; return; fi
+  rm -rf "${t:?}/$mapp"
+
+  spela_in_kort "$rot" "$klipp" "tscribe://avsluta" || { underkant namn "inspelningen före avsluta startade inte"; avsluta_app; return; }
+  for _ in $(seq 1 40); do pgrep -x TScribe >/dev/null || break; sleep 0.5; done
+  if pgrep -x TScribe >/dev/null; then underkant namn "appen avslutades inte"; pkill -x TScribe; return; fi
+  mapp="$(ls "$t" | grep -E "^${idag}_[0-9]{2}\.[0-9]{2}( [0-9]+)?$" | head -1)"
+  if [ -z "$mapp" ] || [ ! -f "$t/$mapp/ljud.m4a" ] || [ -e "$t/$mapp/inspelning.mov" ]; then
+    underkant namn "avsluta under inspelning lämnade ingen ljud.m4a: $(ls "$t/$mapp" 2>/dev/null | tr '\n' ' ')"; return
+  fi
+  godkant namn
+  rm -rf "$rot"
 }
 
 # pmset -g assertions: en rad för TScribe under inspelning och ingen efteråt (avsnitt 4).
@@ -159,11 +204,12 @@ fall_dodad() {
 }
 
 FALL=("$@")
-[ ${#FALL[@]} -eq 0 ] && FALL=(hel ombyggd vaken dodad)
+[ ${#FALL[@]} -eq 0 ] && FALL=(hel namn ombyggd vaken dodad)
 for f in "${FALL[@]}"; do
   case "$f" in
     hel) fall_hel ;;
     ombyggd) fall_ombyggd ;;
+    namn) fall_namn ;;
     vaken) fall_vaken ;;
     dodad) fall_dodad ;;
     *) underkant "$f" "okänt fall" ;;
