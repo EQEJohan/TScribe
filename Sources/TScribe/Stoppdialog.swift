@@ -14,9 +14,12 @@ final class Stoppdialog: NSObject, NSWindowDelegate {
     private var avgjord = false
 
     /// `klar` får ett Stoppval när du väljer Stoppa och transkribera, och nil när du fortsätter spela in.
+    /// `avbrutenFran` ger dialogens andra form (7.3): rubriken `Avbruten inspelning från …` och knapparna
+    /// `Transkribera` och `Avbryt`.
     init(start: Date, sprak: String, tidigareBolag: [String], ordlistaFor: @escaping (String) -> String?,
-         klar: @escaping (Stoppval?) -> Void) {
+         avbrutenFran: String? = nil, klar: @escaping (Stoppval?) -> Void) {
         modell = Stoppdialogmodell(start: start, sprak: sprak, tidigareBolag: tidigareBolag, ordlistaFor: ordlistaFor)
+        modell.avbrutenFran = avbrutenFran
         self.klar = klar
         super.init()
         modell.bekrafta = { [weak self] in self?.avgor(stoppa: true) }
@@ -26,7 +29,7 @@ final class Stoppdialog: NSObject, NSWindowDelegate {
     func visa() {
         if fonster == nil {
             let f = NSWindow(contentViewController: NSHostingController(rootView: StoppdialogVy(modell: modell)))
-            f.title = "Stoppa och transkribera"
+            f.title = modell.avbrutenFran == nil ? "Stoppa och transkribera" : "Transkribera avbruten inspelning"
             f.styleMask = [.titled, .closable]
             f.level = .floating
             f.isReleasedWhenClosed = false
@@ -88,6 +91,7 @@ final class Stoppdialogmodell: ObservableObject {
     @Published var namn = ""
     @Published var namnetArEget = false
     @Published var sprak: String
+    var avbrutenFran: String?
     var bekrafta: () -> Void = {}
     var fortsatt: () -> Void = {}
 
@@ -111,9 +115,13 @@ struct StoppdialogVy: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
-            TimelineView(.periodic(from: modell.start, by: 1)) { kontext in
-                Text("Inspelningen pågår – \(Tidstext.langd(kontext.date.timeIntervalSince(modell.start)))")
-                    .font(.headline)
+            if let fran = modell.avbrutenFran {
+                Text("Avbruten inspelning från \(fran)").font(.headline)
+            } else {
+                TimelineView(.periodic(from: modell.start, by: 1)) { kontext in
+                    Text("Inspelningen pågår – \(Tidstext.langd(kontext.date.timeIntervalSince(modell.start)))")
+                        .font(.headline)
+                }
             }
 
             VStack(alignment: .leading, spacing: 4) {
@@ -160,9 +168,9 @@ struct StoppdialogVy: View {
 
             HStack {
                 Spacer()
-                Button("Fortsätt spela in") { modell.fortsatt() }
+                Button(modell.avbrutenFran == nil ? "Fortsätt spela in" : "Avbryt") { modell.fortsatt() }
                     .keyboardShortcut(.cancelAction)
-                Button("Stoppa och transkribera") { modell.bekrafta() }
+                Button(modell.avbrutenFran == nil ? "Stoppa och transkribera" : "Transkribera") { modell.bekrafta() }
                     .keyboardShortcut(.defaultAction)
             }
         }

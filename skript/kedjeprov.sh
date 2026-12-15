@@ -4,9 +4,9 @@
 #
 #   skript/kedjeprov.sh [fall …]     utan fall körs alla som hör till grundprovet
 #
-# Fall hittills: hel (utan ordlista, som kommer i steg 11), bara-appen, avbryt, namn (namnen på mapparna och avsluta under
-# inspelning), ombyggd, vaken och dodad (första halvan: filen efter pkill -9, och att den hittas som
-# avbruten vid nästa start).
+# Fall hittills: hel, engelska, ordlista, bara-appen, avbryt, namn (namnen på mapparna och avsluta under
+# inspelning), ombyggd, vaken och dodad (filen efter pkill -9, att den hittas som avbruten vid nästa start,
+# och transkribera-avbruten). Fallet modell körs bara med sitt namn.
 # Förutsättning: ägaren har godkänt inspelningsbehörigheten för TScribe.
 set -uo pipefail
 cd "$(dirname "$0")/.."
@@ -354,7 +354,7 @@ fall_dodad() {
   rot="$(mktemp -d /tmp/tscribe-prov.XXXXXX)"
   klipp="$(skapa_klipp "$rot" sv-a Alva)"
   if ! starta_app "$rot"; then underkant dodad "appen nådde inte redo i provläge"; return; fi
-  starta_spelare "$klipp"
+  starta_spelare "$klipp" --vanta 3   # så att inspelningen har börjat när talet börjar
   open "tscribe://spela-in?paket=$SPELARE_ID"
   if ! vanta_pa "$rot" spelarIn 15; then underkant dodad "inspelningen startade inte (fel: $(falt "$rot" fel))"; pkill -x TScribeSpelare; avsluta_app; return; fi
   mapp="$(falt "$rot" mapp)"
@@ -371,9 +371,21 @@ fall_dodad() {
   if ! plutil -extract avbrutna json -o - "$rot/tillstand.json" | grep -qF "$(basename "$mapp")"; then
     underkant dodad "mappen fanns inte bland avbrutna efter omstart"; avsluta_app; return
   fi
+  # Andra halvan (steg 13): transkribera-avbruten, utan namn, så att mappen behåller sitt namn.
+  open "tscribe://transkribera-avbruten"
+  sleep 1
+  if ! vanta_pa "$rot" redo 300; then underkant dodad "transkribera-avbruten nådde inte redo"; avsluta_app; return; fi
+  if [ -n "$(falt "$rot" fel)" ]; then underkant dodad "felet $(falt "$rot" fel)"; avsluta_app; return; fi
+  if plutil -extract avbrutna json -o - "$rot/tillstand.json" | grep -qF "$(basename "$mapp")"; then
+    underkant dodad "mappen finns kvar bland avbrutna efter transkriberingen"; avsluta_app; return
+  fi
   avsluta_app
-  # Andra halvan (transkribera-avbruten) kommer i steg 13.
-  godkant "dodad (första halvan)"
+  if [ "$(ls "$mapp" | tr '\n' ' ')" != "ljud.m4a transkript.srt transkript.txt " ]; then
+    underkant dodad "mappen innehåller inte de tre filerna och inget annat: $(ls "$mapp" | tr '\n' ' ')"; return; fi
+  andel="$(verktyg jamfor-borjan "$KOD/Tests/Provtexter/sv-a.txt" "$mapp/transkript.txt" | awk '/^ANDEL/ { print $2 }')"
+  echo "  dodad: andel felaktiga ord mot facits början $andel"
+  if ! awk -v a="$andel" -v g="$GRANS" 'BEGIN { exit !(a != "" && a <= g) }'; then underkant dodad "andelen felaktiga ord $andel är över $GRANS"; return; fi
+  godkant dodad
   rm -rf "$rot"
 }
 

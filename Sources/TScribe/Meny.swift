@@ -53,6 +53,12 @@ struct Meny: View {
             if let senaste { NSWorkspace.shared.open(senaste) }
         }
         .disabled(senaste == nil)
+        ForEach(tillstand.avbrutnaIMenyn, id: \.self) { mapp in
+            Button("Transkribera avbruten inspelning (\(Datumtext.kort(Apptillstand.skapad(mapp))))") {
+                tillstand.visaAvbrutenDialog(mapp)
+            }
+            .disabled(tillstand.jobb != nil || tillstand.spelarIn)   // kön kommer i steg 14
+        }
         let modell = Modell.forSprak(tillstand.sprak)
         if !modell.finns() && tillstand.hamtning == nil {
             Button("Hämta språkmodellen för \(modell.sprak == "en" ? "engelska" : "svenska") (\(modell.storlekText))") {

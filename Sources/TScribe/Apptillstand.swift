@@ -63,6 +63,10 @@ final class Apptillstand: ObservableObject {
         }
         if let trasig = register.trasigFil { Logg.skriv("ordlistor.json gick inte att läsa; döpt om till \(trasig.lastPathComponent)") }
         sokAvbrutna()
+        // Notisen vid start gäller en inspelning som avbröts mitt i, alltså en mapp med inspelning.mov (3.4, 8).
+        if avbrutna.contains(where: { FileManager.default.fileExists(atPath: $0.appendingPathComponent(Inspelningsmapp.inspelning).path) }) {
+            notiser.avbrutenVidStart()
+        }
         skrivTillstand()
         // Modellen saknas vid start (avsnitt 8): notisen hör ihop med menyraden Hämta språkmodellen.
         let modell = Modell.forSprak(Installningar.sprak)
@@ -156,21 +160,66 @@ final class Apptillstand: ObservableObject {
         let ompackning = ompackningstid
         inspelning = .vilar
         guard skaTranskriberas else { vakenhet.slappa(); skrivTillstand(); return }
-        // Bolaget och dess ordlista sparas när stoppet bekräftas (6.4, 7.3).
-        var prompt: String?
-        if let namn = val.bolag, !Bolagsregister.nyckel(namn).isEmpty {
-            do {
-                let b = try register.anvand(namn: namn, ordlista: val.ordlista)
-                registerAndrat &+= 1
-                prompt = Ordlista.prompt(b.ordlista)
-                Logg.skriv("Bolaget \(b.namn): ordlista på \(b.ordlista.count) tecken")
-            } catch {
-                Logg.skriv("Ordlistorna kunde inte sparas: \(error)")
-                prompt = Ordlista.prompt(val.ordlista ?? register.hitta(namn)?.ordlista)
-            }
-        }
+        let prompt = promptVidBekraftelse(val)
         // Jobbet: modellen om den saknas, omvandlingen, whisper-cli (7.2). Görs här tills kön finns (steg 14).
         // Ett jobb behåller det språk som gällde när stoppet bekräftades.
+        await transkribera(mapp: slutmapp, sprak: val.sprak, prompt: prompt, ompackning: ompackning)
+    }
+
+    /// Bolaget och dess ordlista sparas när stoppet bekräftas (6.4, 7.3). Ger prompten, eller nil.
+    private func promptVidBekraftelse(_ val: Stoppval) -> String? {
+        guard let namn = val.bolag, !Bolagsregister.nyckel(namn).isEmpty else { return nil }
+        do {
+            let b = try register.anvand(namn: namn, ordlista: val.ordlista)
+            registerAndrat &+= 1
+            Logg.skriv("Bolaget \(b.namn): ordlista på \(b.ordlista.count) tecken")
+            return Ordlista.prompt(b.ordlista)
+        } catch {
+            Logg.skriv("Ordlistorna kunde inte sparas: \(error)")
+            return Ordlista.prompt(val.ordlista ?? register.hitta(namn)?.ordlista)
+        }
+    }
+
+    // MARK: Avbrutna inspelningar (3.4, 7.2, 7.3)
+
+    /// När mappen skapades, för menyraden `Transkribera avbruten inspelning (14 dec 14.32)`.
+    static func skapad(_ mapp: URL) -> Date {
+        (try? mapp.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
+    }
+
+    /// De fem senaste avbrutna, nyast överst, som inte är det jobb som körs (7.2).
+    var avbrutnaIMenyn: [URL] {
+        Array(avbrutna.filter { $0 != jobb?.mapp }.prefix(5))
+    }
+
+    /// Visar dialogen i sin andra form för en avbruten inspelning.
+    func visaAvbrutenDialog(_ mapp: URL) {
+        if let stoppdialog { stoppdialog.visa(); return }
+        let register = self.register
+        let d = Stoppdialog(start: Self.skapad(mapp), sprak: sprak, tidigareBolag: register.namnSenastForst,
+                            ordlistaFor: { register.hitta($0)?.ordlista },
+                            avbrutenFran: Datumtext.kort(Self.skapad(mapp))) { [weak self] val in
+            guard let self else { return }
+            self.stoppdialog = nil
+            if let val { Task { await self.transkriberaAvbruten(mapp, val) } }
+        }
+        stoppdialog = d
+        d.visa()
+    }
+
+    /// Steg 2 och 3 i 3.3 på den avbrutna filen, omdöpning om ett namn gavs, och sedan transkribering (3.4).
+    func transkriberaAvbruten(_ mapp: URL, _ val: Stoppval) async {
+        guard jobb == nil, !spelarIn else {
+            Logg.skriv("Avbruten inspelning väntar: något annat pågår (kön kommer i steg 14)")
+            return
+        }
+        Logg.skriv("Transkriberar avbruten inspelning \(mapp.lastPathComponent)")
+        jobb = Jobb(mapp: mapp, steg: .forbereder)
+        vakenhet.borja()
+        skrivTillstand()
+        let slutmapp = await efterStopp(mapp: mapp, start: Self.skapad(mapp), namn: val.namn, behallNamnUtanNamn: true)
+        let ompackning = ompackningstid
+        let prompt = promptVidBekraftelse(val)
         await transkribera(mapp: slutmapp, sprak: val.sprak, prompt: prompt, ompackning: ompackning)
     }
 
@@ -245,6 +294,7 @@ final class Apptillstand: ObservableObject {
             jobb = nil
             transkriberare = nil
             vakenhet.slappa()   // Macen hålls vaken tills transkriberingen är klar eller har misslyckats (avsnitt 4).
+            sokAvbrutna()       // en klar inspelning försvinner ur menyn, en misslyckad hamnar där
             skrivTillstand()
         }
         // Saknas modellen hämtas den nu; inspelningen ligger redan säkert på disk (6.2).
@@ -358,7 +408,7 @@ final class Apptillstand: ObservableObject {
 
     /// Ompackningen (3.3 punkt 2–3) och omdöpningen. Misslyckas ompackningen ligger inspelning.mov kvar
     /// och används som källa senare (avsnitt 11). Ger mappens sökväg efteråt.
-    private func efterStopp(mapp: URL, start: Date, namn: String?) async -> URL {
+    private func efterStopp(mapp: URL, start: Date, namn: String?, behallNamnUtanNamn: Bool = false) async -> URL {
         ompackningstid = nil
         if FileManager.default.fileExists(atPath: mapp.appendingPathComponent(Inspelningsmapp.inspelning).path) {
             let borjan = Date()
@@ -371,6 +421,8 @@ final class Apptillstand: ObservableObject {
                 Logg.skriv("Ompackningen till m4a misslyckades, inspelning.mov behålls: \(error)")
             }
         }
+        // En avbruten inspelning utan nytt namn behåller det namn mappen har.
+        if behallNamnUtanNamn && Mappnamn.rensa(namn ?? "").isEmpty { return mapp }
         let onskat = Mappnamn.namn(start: start, namn: namn)
         guard onskat != mapp.lastPathComponent else { return mapp }
         let foralder = mapp.deletingLastPathComponent()
@@ -566,6 +618,13 @@ final class Apptillstand: ObservableObject {
             let p = k.parametrar
             Task { await stoppa(Stoppval(namn: p["namn"], bolag: p["bolag"], ordlista: p["ordlista"],
                                          sprak: p["sprak"] ?? Installningar.sprak)) }
+        case "transkribera-avbruten":
+            // Utan `mapp` tas den senaste avbrutna (14.3). Övriga parametrar som för stoppa.
+            let p = k.parametrar
+            let mapp = p["mapp"].map { transkriberingar.appendingPathComponent($0) } ?? avbrutna.first
+            guard let mapp else { Logg.skriv("transkribera-avbruten: ingen avbruten inspelning"); return }
+            Task { await transkriberaAvbruten(mapp, Stoppval(namn: p["namn"], bolag: p["bolag"], ordlista: p["ordlista"],
+                                                             sprak: p["sprak"] ?? Installningar.sprak)) }
         case "hamta-modell":
             Task { await hamtaModell(sprak: k.parametrar["sprak"] ?? Installningar.sprak) }
         case "avbryt":

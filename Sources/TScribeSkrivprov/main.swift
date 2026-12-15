@@ -43,6 +43,14 @@ switch (a.count, a.count > 1 ? a[1] : "") {
 case (4, "skriv"):
     do { try skriv(klipp: URL(fileURLWithPath: a[2]), mapp: URL(fileURLWithPath: a[3])) }
     catch { print("FEL \(error)"); exit(1) }
+case (4, "jamfor-borjan"):
+    // Som jamfor, men mot lika många ord ur facits början som transkriptet har (dodad, 14.3).
+    do {
+        let text = try String(contentsOfFile: a[3], encoding: .utf8)
+        let facit = Textjamforelse.ord(try String(contentsOfFile: a[2], encoding: .utf8))
+            .prefix(Textjamforelse.ord(text).count).joined(separator: " ")
+        print(String(format: "ANDEL %.3f", Textjamforelse.felandel(facit: facit, text: text)))
+    } catch { print("FEL \(error)"); exit(1) }
 case (4, "jamfor"):
     do {
         let facit = try String(contentsOfFile: a[2], encoding: .utf8)

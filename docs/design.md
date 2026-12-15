@@ -1729,3 +1729,14 @@ Macen: macOS 26.5 (25F71), arm64, bara kommandoradsverktygen (`/Library/Develope
 - **Övriga appar i väljaren** är de vanliga appar som har ett fönster på skärmen, i bokstavsordning efter webbläsarna. Den valda appen finns alltid med i listan, också när den inte är igång.
 - **Statusraderna** läses om varannan sekund medan fönstret är öppet.
 - *Ägarens prov:* alla fyra godkända – fönstret kommer överst, ändrade och borttagna bolag syns i stoppdialogen, inspelning från en annan webbläsare fungerar och menyraden följer valet, och statusraderna stämmer.
+
+### Steg 13 (2026-12-15)
+
+- **Notisen vid start** skickas bara när en mapp med `inspelning.mov` hittas, alltså en inspelning som avbröts mitt i. En mapp med bara `ljud.m4a`, där transkriberingen misslyckades eller avbröts, står i menyn men ger ingen notis vid varje start; den fick redan en notis när det hände.
+- **Datum och klockslag i menyraden och dialogen** är när mappen skapades, det vill säga när inspelningen startade. Omdöpningen bevarar det.
+- **Lämnas namnet tomt i dialogens andra form** behåller mappen sitt namn, i stället för att få klockslaget.
+- **Fönstertiteln i dialogens andra form** är `Transkribera avbruten inspelning`; designen anger bara rubriken och knapparna.
+- **Raderna är grå medan en inspelning eller transkribering pågår,** tills kön finns (steg 14).
+- **Provlägets `transkribera-avbruten`** tar den senaste avbrutna, eller den som `mapp=<mappens namn>` anger, och i övrigt samma parametrar som `stoppa`.
+- **`kedjeprov.sh dodad`** går nu i sin helhet. Jämförelsen mot facits början görs av `TScribeSkrivprov jamfor-borjan`. Spelaren väntar tre sekunder innan talet börjar, som i `hel`; utan det föll de första orden utanför inspelningen och jämförelsen blev förskjuten. *Utfall:* 15,96 sekunder läsbara efter `pkill -9` vid 20 sekunder, och efter omstart 0,022 felaktiga ord mot facits början.
+- *Ägarens prov:* tre minuter från Safari, tvångsavslutat och omstartat; notisen och menyraden visade rätt tid, och mappen fick namnet och de tre filerna.
