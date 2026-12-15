@@ -39,17 +39,24 @@ final class Apptillstand: ObservableObject {
     private var timer: Timer?
 
     let notiser: Notiser
+    /// Bolagen och deras ordlistor (6.4); i provläge `<rot>/ordlistor.json`.
+    let register: Bolagsregister
+    /// Det språk som är valt i menyn (6.5).
+    @Published private(set) var sprak: String
 
     init(provlage: Provlage?) {
         self.provlage = provlage
         Installningar.provfil = provlage?.rot.appendingPathComponent("installningar.plist")
         notiser = Notiser(provlage: provlage != nil)
         senastKlar = Installningar.senasteTranskript
+        register = Bolagsregister(fil: provlage.map { $0.rot.appendingPathComponent("ordlistor.json") } ?? Bolagsregister.standardfil)
+        sprak = Installningar.sprak
         if let provlage {
             Logg.skriv("Startad i provläge, rot \(provlage.rot.path)")
         } else {
             Logg.skriv("Startad")
         }
+        if let trasig = register.trasigFil { Logg.skriv("ordlistor.json gick inte att läsa; döpt om till \(trasig.lastPathComponent)") }
         sokAvbrutna()
         skrivTillstand()
         // Modellen saknas vid start (avsnitt 8): notisen hör ihop med menyraden Hämta språkmodellen.
@@ -144,9 +151,33 @@ final class Apptillstand: ObservableObject {
         let ompackning = ompackningstid
         inspelning = .vilar
         guard skaTranskriberas else { vakenhet.slappa(); skrivTillstand(); return }
+        // Bolaget och dess ordlista sparas när stoppet bekräftas (6.4, 7.3).
+        var prompt: String?
+        if let namn = val.bolag, !Bolagsregister.nyckel(namn).isEmpty {
+            do {
+                let b = try register.anvand(namn: namn, ordlista: val.ordlista)
+                prompt = Ordlista.prompt(b.ordlista)
+                Logg.skriv("Bolaget \(b.namn): ordlista på \(b.ordlista.count) tecken")
+            } catch {
+                Logg.skriv("Ordlistorna kunde inte sparas: \(error)")
+                prompt = Ordlista.prompt(val.ordlista ?? register.hitta(namn)?.ordlista)
+            }
+        }
         // Jobbet: modellen om den saknas, omvandlingen, whisper-cli (7.2). Görs här tills kön finns (steg 14).
         // Ett jobb behåller det språk som gällde när stoppet bekräftades.
-        await transkribera(mapp: slutmapp, sprak: val.sprak, ompackning: ompackning)
+        await transkribera(mapp: slutmapp, sprak: val.sprak, prompt: prompt, ompackning: ompackning)
+    }
+
+    // MARK: Språk (6.5)
+
+    /// Väljer språk i menyn. Första gången Engelska väljs, och modellen saknas, hämtas den (6.2).
+    func valjSprak(_ nytt: String) {
+        guard nytt != sprak else { return }
+        sprak = nytt
+        Installningar.satt(nytt, for: "sprak")
+        Logg.skriv("Språk: \(nytt)")
+        let modell = Modell.forSprak(nytt)
+        if !modell.finns() && hamtning == nil { Task { await hamtaModell(sprak: nytt) } }
     }
 
     // MARK: Jobbet (7.2, avsnitt 5 och 6)
@@ -171,7 +202,7 @@ final class Apptillstand: ObservableObject {
     private var fangstPaketID = Installningar.fangstPaketID
     private var tystnadsnotisSkickad = false
 
-    private func transkribera(mapp: URL, sprak: String, ompackning: Double? = nil) async {
+    private func transkribera(mapp: URL, sprak: String, prompt: String? = nil, ompackning: Double? = nil) async {
         jobbAvbrutet = false
         senasteFel = nil
         let modell = Modell.forSprak(sprak)
@@ -223,7 +254,7 @@ final class Apptillstand: ObservableObject {
             return
         }
         let anrop = WhisperAnrop(program: program, modell: modell.fil(), ljud: wav, sprak: sprak,
-                                 utfil: mapp.appendingPathComponent("transkript"))
+                                 utfil: mapp.appendingPathComponent("transkript"), prompt: prompt)
         let logg = Logg.mapp.appendingPathComponent(Transkriberare.loggnamn())
         let t = Transkriberare(anrop: anrop, logg: logg) { [weak self] procent in
             Task { @MainActor in self?.forloppTranskribering(procent) }
@@ -238,7 +269,9 @@ final class Apptillstand: ObservableObject {
             let txt = mapp.appendingPathComponent(Inspelningsmapp.transkriptText)
             senastKlar = txt
             Installningar.senasteTranskript = txt
-            notiser.transkriptKlart(mapp: mapp, txt: txt, sekunder: ljudlangd)
+            let kortades = Ordlista.kortades(whisperlogg: (try? String(contentsOf: logg, encoding: .utf8)) ?? "")
+            if kortades { Logg.skriv("Ordlistan var för lång för modellen; början kom inte med") }
+            notiser.transkriptKlart(mapp: mapp, txt: txt, sekunder: ljudlangd, ordlistanKortades: kortades)
             let whisper = Date().timeIntervalSince(borjan)
             Logg.skriv(String(format: "Transkriberat %@ på %.1f s", mapp.lastPathComponent, whisper))
             // Tidsraden (steg 9): ompackning, omvandling och whisper-cli var för sig, och ljudets längd.
@@ -385,7 +418,9 @@ final class Apptillstand: ObservableObject {
     func visaStoppdialog() {
         guard case let .spelarIn(_, start) = inspelning else { return }
         if let stoppdialog { stoppdialog.visa(); return }
-        let d = Stoppdialog(start: start, sprak: Installningar.sprak, tidigareBolag: []) { [weak self] val in
+        let register = self.register
+        let d = Stoppdialog(start: start, sprak: sprak, tidigareBolag: register.namnSenastForst,
+                            ordlistaFor: { register.hitta($0)?.ordlista }) { [weak self] val in
             guard let self else { return }
             self.stoppdialog = nil
             if let val { Task { await self.stoppa(val) } }

@@ -53,7 +53,7 @@ struct Meny: View {
             if let senaste { NSWorkspace.shared.open(senaste) }
         }
         .disabled(senaste == nil)
-        let modell = Modell.forSprak(Installningar.sprak)
+        let modell = Modell.forSprak(tillstand.sprak)
         if !modell.finns() && tillstand.hamtning == nil {
             Button("Hämta språkmodellen för \(modell.sprak == "en" ? "engelska" : "svenska") (\(modell.storlekText))") {
                 Task { await tillstand.hamtaModell(sprak: modell.sprak) }
@@ -61,8 +61,8 @@ struct Meny: View {
         }
         Divider()
         Menu("Språk") {
-            Toggle("Svenska", isOn: .constant(Installningar.sprak != "en"))
-            Toggle("Engelska", isOn: .constant(Installningar.sprak == "en"))
+            Toggle("Svenska", isOn: Binding(get: { tillstand.sprak != "en" }, set: { if $0 { tillstand.valjSprak("sv") } }))
+            Toggle("Engelska", isOn: Binding(get: { tillstand.sprak == "en" }, set: { if $0 { tillstand.valjSprak("en") } }))
         }
         Button("Inställningar…") {}
         Divider()

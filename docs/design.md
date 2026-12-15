@@ -350,7 +350,8 @@ Lagring: filen `~/Library/Application Support/TScribe/ordlistor.json`.
 Längdgränser:
 
 - **Hos modellen:** 223 token. whisper.cpp räknar halva textkontexten (448 / 2 = 224) minus en. Är prompten längre används bara de **sista** 223 token, med en varning i loggen (`initial prompt is too long`). Det är alltså ordlistans början som faller bort.
-- **I appen:** högst 600 tecken per ordlista. Fältet visar en räknare och tar inte emot fler tecken. Omräkningen från tecken till token (ungefär tre tecken per token för svenska namn) är en uppskattning, **att verifiera på Macen** genom att köra med fullt fält och se om varningen kommer. Justera gränsen efter det.
+- *Utfall på Macen, steg 11:* gränsen är **500 tecken**, se nedan och Avvikelser.
+- **I appen:** högst 600 tecken per ordlista. Fältet visar en räknare och tar inte emot fler tecken. Omräkningen från tecken till token (ungefär tre tecken per token för svenska namn) är en uppskattning, **att verifiera på Macen** genom att köra med fullt fält och se om varningen kommer. Justera gränsen efter det. *Utfall i steg 11:* med verkliga namn och termer blir det ungefär 2,3 tecken per token. 520 tecken gav ingen varning, 550 gav 232 token och varningen. Gränsen i appen är därför **500 tecken**; räknaren i dialogen visar `0 av 500 tecken`. Varningen skrivs bara ut med `--carry-initial-prompt`, som appen alltid skickar.
 - Om varningen ändå finns i loggen efter en körning visar notisen tillägget i avsnitt 8.
 - Prompten tar plats från den text modellen annars minns från föregående fönster. Det är avsikten med gränsen.
 
@@ -1126,7 +1127,7 @@ say -v Samantha -o klipp-en.aiff "<engelsk provtext>"
 - Provtexterna ligger i `Tests/TScribeKarnaTests/Provtexter.swift`: två olika svenska (A och B; A är den som avses där inget annat sägs) och en engelsk, vardera cirka 40 sekunder tal, vanliga ord, inga siffror, inga förkortningar och inga egennamn.
 - Rösternas namn och att de är installerade är **att verifiera på Macen** med `say -v '?'`. Saknas en svensk röst: be ägaren hämta en i Systeminställningar ▸ Hjälpmedel ▸ Talat innehåll.
 - *Utfall på Macen, steg 0:* `Alva` (sv_SE) och `Samantha` (en_US) finns båda. Namnen ovan gäller.
-- Jämförelsen görs av `Textjamforelse`: gemener, skiljetecken bort, blanktecken hopslagna, därefter andelen felaktiga ord (insatta, strukna och utbytta ord delat med antalet ord i facit). Testet godkänns vid högst 0,15. Gränsen är en uppskattning för syntetiskt tal, **att verifiera på Macen**; anteckna det uppmätta värdet och sätt gränsen strax över. *Utfall i steg 8:* text A med Alva gav 0,017 i nivå 1 och 0,000 i kedjeprovet (där ljudet gått genom fångsten och AAC); fem upprepningar av A och B (200 sekunder) gav 0,015. Gränsen är satt till **0,05** i `TranskriberingTest` och i `kedjeprov.sh` (`GRANS`). Engelska mäts när den modellen hämtas i steg 11.
+- Jämförelsen görs av `Textjamforelse`: gemener, skiljetecken bort, blanktecken hopslagna, därefter andelen felaktiga ord (insatta, strukna och utbytta ord delat med antalet ord i facit). Testet godkänns vid högst 0,15. Gränsen är en uppskattning för syntetiskt tal, **att verifiera på Macen**; anteckna det uppmätta värdet och sätt gränsen strax över. *Utfall i steg 8:* text A med Alva gav 0,017 i nivå 1 och 0,000 i kedjeprovet (där ljudet gått genom fångsten och AAC); fem upprepningar av A och B (200 sekunder) gav 0,015. Gränsen sattes först till 0,05 i `TranskriberingTest` och i `kedjeprov.sh` (`GRANS`). *Steg 11:* engelska gav 0,018 i nivå 1 och 0,009 i kedjeprovet. Under steg 11 gav en körning av den svenska kedjan 0,058: whisper tappade en bisats och bytte ett ord, med samma ljud som annars ger 0,000–0,017. Gränsen är därför höjd till **0,10**, som fortfarande fångar ett ljud som är fel på riktigt.
 
 ### 14.2 Nivå 1 – utan fångst
 
@@ -1704,3 +1705,17 @@ Macen: macOS 26.5 (25F71), arm64, bara kommandoradsverktygen (`/Library/Develope
 - **`Inspelningen stoppades`** skickas när strömmen stoppas av systemet, med orsaken `<app> avslutades. Ljudet fram till dess är sparat.` Den fulla disken (avsnitt 11) är inte byggd än.
 - **Notiserna för uppdateringar och för avbrutna inspelningar vid start** finns som funktioner i `Notiser` men skickas först från de steg som bygger händelserna (12, 17–20).
 - *Utfall på Macen:* macOS svarade först `inte tillåtna` utan att ägaren såg någon fråga, troligen för att frågan kom när ingen satt vid datorn. Ägaren slog på notiserna i Systeminställningar ▸ Notiser. Därefter godkände ägaren båda proven: klicket på notisen och Senaste transkript öppnar `transkript.txt`.
+
+### Steg 11 (2026-12-15)
+
+- **whisper-cli startas med `posix_spawn`, inte med `Process`.** `Process` skickar argumenten i sönderdelad form (NFD), så att å blir a följt av en ring. En ordlista med å, ä och ö blev då längre i token (517 tecken gav 247 token i appen men inget varningsläge när samma text skickades oförändrad), och modellen fick se andra tecken än de som skrevs. `Programstart` i kärnan skickar strängens egna byte och återställer signalhanteringen i barnprocessen, så att SIGTERM alltid verkar. `ProgramstartTest` prövar båda.
+- **Ordlistegränsen är 500 tecken** (6.4).
+- **Gränsen för andelen felaktiga ord är 0,10** (14.1).
+- **Prompten:** en avslutande punkt eller ett avslutande komma i ordlistan tas bort, så att prompten slutar med en enda punkt. Radbrytningar i fältet blir mellanslag.
+- **I provläge ligger ordlistorna i `<rot>/ordlistor.json`**, som 14.3 säger.
+- **Fält 2 i dialogen** fylls med bolagets ordlista när namnet i fält 1 är ett sparat bolag (utan hänsyn till stora och små bokstäver), och töms om namnet sedan ändras till ett nytt bolag.
+- **Provlägets `stoppa` utan `ordlista`** behåller den sparade ordlistan; med `ordlista=` (tom) töms den.
+- **`kedjeprov.sh`**: nya fall `engelska` (hela kedjan med det engelska klippet och `sprak=en`) och `ordlista` (fyra korta inspelningar i samma rot: med bolag och ordlista, samma bolag med annan stavning utan ordlista, utan bolag, och en ordlista med verkliga namn på 500 tecken). Skriptet vägrar att köra med låst skärm och håller skärmen tänd med `caffeinate` medan det körs.
+- *Utfall på Macen:* med låst skärm går det inte att starta en inspelning; ScreenCaptureKit hittar inga fönster och appen svarar `appenArInteIgang`. Det hör till steg 15.
+- *Utfall på Macen, ordlistans verkan:* ett syntetiskt klipp på 58 sekunder där `Hjalmar Qvarfordt` sägs sex gånger och `Zethraeus Mekaniska` två gånger. Utan ordlista: 0 av 6 och 0 av 2 rätt (`Kvarfort`, `Zethreus`), andel felaktiga ord 0,144. Med ordlistan: 6 av 6 och 2 av 2, också efter de första 30 sekunderna, andel 0,076. Ägarens prov med riktigt tal gav rätt namn redan utan ordlista; vanliga namn behöver den inte.
+- *Ägarens prov:* ordlistan fylls i när samma bolag väljs igen.

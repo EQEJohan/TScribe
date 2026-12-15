@@ -1,11 +1,12 @@
 import AppKit
 import SwiftUI
+import TScribeKarna
 
 /// Stoppdialogen (7.3). Ett litet fönster överst; inspelningen fortsätter medan det är öppet
 /// och stoppas först när du bekräftar. Esc, Fortsätt spela in och fönstrets stängningsknapp fortsätter.
 @MainActor
 final class Stoppdialog: NSObject, NSWindowDelegate {
-    static let maxTecken = 600
+    static let maxTecken = Ordlista.maxTecken
 
     private let modell: Stoppdialogmodell
     private var fonster: NSWindow?
@@ -13,8 +14,9 @@ final class Stoppdialog: NSObject, NSWindowDelegate {
     private var avgjord = false
 
     /// `klar` får ett Stoppval när du väljer Stoppa och transkribera, och nil när du fortsätter spela in.
-    init(start: Date, sprak: String, tidigareBolag: [String], klar: @escaping (Stoppval?) -> Void) {
-        modell = Stoppdialogmodell(start: start, sprak: sprak, tidigareBolag: tidigareBolag)
+    init(start: Date, sprak: String, tidigareBolag: [String], ordlistaFor: @escaping (String) -> String?,
+         klar: @escaping (Stoppval?) -> Void) {
+        modell = Stoppdialogmodell(start: start, sprak: sprak, tidigareBolag: tidigareBolag, ordlistaFor: ordlistaFor)
         self.klar = klar
         super.init()
         modell.bekrafta = { [weak self] in self?.avgor(stoppa: true) }
@@ -67,8 +69,21 @@ final class Stoppdialogmodell: ObservableObject {
         didSet {
             // Fält 3 följer bolagets namn så länge du inte har skrivit något eget där.
             if !namnetArEget { namn = bolagRent }
+            // Ett tidigare bolag fyller fält 2 med sin ordlista; ett nytt bolag ger ett tomt fält (7.3).
+            let n = Bolagsregister.nyckel(bolag)
+            guard n != fylldFran else { return }
+            if let sparad = ordlistaFor(bolag) {
+                ordlista = sparad
+                fylldFran = n
+            } else if fylldFran != nil {
+                ordlista = ""
+                fylldFran = nil
+            }
         }
     }
+    /// Det bolag vars sparade ordlista står i fält 2 just nu.
+    private var fylldFran: String?
+    private let ordlistaFor: (String) -> String?
     @Published var ordlista = ""
     @Published var namn = ""
     @Published var namnetArEget = false
@@ -76,7 +91,8 @@ final class Stoppdialogmodell: ObservableObject {
     var bekrafta: () -> Void = {}
     var fortsatt: () -> Void = {}
 
-    init(start: Date, sprak: String, tidigareBolag: [String]) {
+    init(start: Date, sprak: String, tidigareBolag: [String], ordlistaFor: @escaping (String) -> String?) {
+        self.ordlistaFor = ordlistaFor
         self.start = start
         self.sprak = sprak
         self.tidigareBolag = tidigareBolag

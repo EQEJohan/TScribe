@@ -13,7 +13,7 @@ public final class Transkriberare: @unchecked Sendable {
     public let logg: URL
     private let vidForlopp: @Sendable (Int) -> Void
     private let las = NSLock()
-    private var process: Process?
+    private var process: Programstart?
     private var avbrytBegart = false
 
     public init(anrop: WhisperAnrop, logg: URL, vidForlopp: @escaping @Sendable (Int) -> Void = { _ in }) {
@@ -36,14 +36,7 @@ public final class Transkriberare: @unchecked Sendable {
         let loggfil = try FileHandle(forWritingTo: logg)
         loggfil.write(Data("\(anrop.program.path) \(anrop.argument.joined(separator: " "))\n\n".utf8))
 
-        let p = Process()
-        p.executableURL = anrop.program
-        p.arguments = anrop.argument
-        p.standardOutput = FileHandle.nullDevice
         let fel = Pipe()
-        p.standardError = fel
-        p.qualityOfService = .userInitiated
-
         final class Radlasare: @unchecked Sendable { var rest = Data(); var sista = [String]() }
         let lasare = Radlasare()
         let forlopp = vidForlopp
@@ -60,19 +53,19 @@ public final class Transkriberare: @unchecked Sendable {
             }
         }
 
-        let kod: Int32 = try await withCheckedThrowingContinuation { (k: CheckedContinuation<Int32, Error>) in
-            p.terminationHandler = { k.resume(returning: $0.terminationStatus) }
-            las.lock()
-            if avbrytBegart { las.unlock(); k.resume(throwing: Fel.avbruten); return }
-            do { try p.run() } catch {
-                las.unlock()
-                p.terminationHandler = nil
-                k.resume(throwing: Fel.kunde(inteStarta: "\(error)"))
-                return
+        let start: Programstart = try las.withLock {
+            if avbrytBegart { throw Fel.avbruten }
+            do {
+                let s = try Programstart.starta(anrop.program, argument: anrop.argument, stderr: fel.fileHandleForWriting)
+                process = s
+                return s
+            } catch {
+                throw Fel.kunde(inteStarta: "\(error)")
             }
-            process = p
-            las.unlock()
         }
+        // Skrivänden behövs bara i barnprocessen; stängs den här kommer filslutet när whisper-cli är klart.
+        try? fel.fileHandleForWriting.close()
+        let kod = await start.vanta()
         fel.fileHandleForReading.readabilityHandler = nil
         if let mer = try? fel.fileHandleForReading.readToEnd() { loggfil.write(mer) }
         try? loggfil.close()
@@ -89,13 +82,13 @@ public final class Transkriberare: @unchecked Sendable {
         }
     }
 
-    /// Avbryt = process.terminate(). Halvfärdiga utfiler tas bort.
+    /// Avbryt = SIGTERM till whisper-cli. Halvfärdiga utfiler tas bort.
     public func avbryt() {
         las.lock()
         avbrytBegart = true
         let p = process
         las.unlock()
-        p?.terminate()
+        p?.avsluta()
     }
 
     private func taBortUtfiler() {

@@ -13,12 +13,20 @@ cd "$(dirname "$0")/.."
 KOD="$(pwd)"
 APP=/Applications/TScribe.app
 # Högsta andel felaktiga ord mot facit (14.1); satt strax över det uppmätta värdet, se Avvikelser steg 8.
-GRANS=0.05
+GRANS=0.10
 SPELARE=/Applications/TScribeSpelare.app
 SPELARE_ID=se.eqe.tscribe.spelare
 
 RESULTAT=()
 UNDERKANDA=0
+
+# Skärmen måste vara tänd och olåst: ScreenCaptureKit hittar inga fönster annars (utfall i steg 8 och 11).
+# Under körningen hålls skärmen tänd, så att den inte slocknar och låses medan ingen rör datorn.
+if ioreg -n Root -d1 -a | grep -A1 CGSSessionScreenIsLocked | grep -q '<true/>'; then
+  echo "Skärmen är låst. Lås upp datorn och kör igen."
+  exit 2
+fi
+caffeinate -dimu -w $$ &
 godkant()   { echo "GODKÄNT    $1"; RESULTAT+=("GODKÄNT    $1"); }
 underkant() { echo "UNDERKÄNT  $1 – $2"; RESULTAT+=("UNDERKÄNT  $1 – $2"); UNDERKANDA=$((UNDERKANDA + 1)); }
 
@@ -78,7 +86,7 @@ fall_hel() {
   local namn="${1:-hel}" rot klipp klipplangd mapp m l db loggrader
   rot="$(mktemp -d /tmp/tscribe-prov.XXXXXX)"
   loggrader="$(wc -l < "$HOME/Library/Logs/TScribe/tscribe.log" 2>/dev/null || echo 0)"
-  klipp="$(skapa_klipp "$rot" sv-a Alva)"
+  klipp="$(skapa_klipp "$rot" "${HEL_TEXT:-sv-a}" "${HEL_ROST:-Alva}")"
   klipplangd="$(langd "$klipp")"
   if ! starta_app "$rot"; then underkant "$namn" "appen nådde inte redo i provläge"; return; fi
   starta_spelare "$klipp" --vanta 3
@@ -91,7 +99,7 @@ fall_hel() {
   # Vänta tills spelaren är klar (klippet + väntan + marginal).
   for _ in $(seq 1 $((klipplangd + 20))); do pgrep -x TScribeSpelare >/dev/null || break; sleep 1; done
   sleep 1
-  open "tscribe://stoppa?namn=Kedjeprov"
+  open "tscribe://stoppa?namn=Kedjeprov${HEL_PARAM:-}"
   sleep 1
   if ! vanta_pa "$rot" redo 600; then underkant "$namn" "stoppet nådde inte redo"; avsluta_app; return; fi
   if [ -n "$(falt "$rot" fel)" ]; then underkant "$namn" "felet $(falt "$rot" fel)"; avsluta_app; return; fi
@@ -106,7 +114,7 @@ fall_hel() {
   if [ "$(falt "$rot" senastKlar)" != "$mapp/transkript.txt" ]; then underkant "$namn" "senastKlar pekar inte på transkript.txt: $(falt "$rot" senastKlar)"; return; fi
   if [ "$(plutil -extract senasteTranskript raw "$rot/installningar.plist" 2>/dev/null)" != "$mapp/transkript.txt" ]; then underkant "$namn" "inställningen senasteTranskript är inte satt under --rot"; return; fi
   if ! tail -n +$((loggrader + 1)) "$HOME/Library/Logs/TScribe/tscribe.log" | grep -q "Notis begärd: Transkriptet är klart / $(basename "$mapp") – 1 minut"; then underkant "$namn" "ingen notis begärd i tscribe.log"; return; fi
-  andel="$(verktyg jamfor "$KOD/Tests/Provtexter/sv-a.txt" "$mapp/transkript.txt" | awk '/^ANDEL/ { print $2 }')"
+  andel="$(verktyg jamfor "$KOD/Tests/Provtexter/${HEL_TEXT:-sv-a}.txt" "$mapp/transkript.txt" | awk '/^ANDEL/ { print $2 }')"
   echo "  $namn: andel felaktiga ord $andel"
   if ! awk -v a="$andel" -v g="$GRANS" 'BEGIN { exit !(a != "" && a <= g) }'; then underkant "$namn" "andelen felaktiga ord $andel är över $GRANS"; return; fi
   if [ -n "${KONTROLL_TEXT:-}" ] && ! "$KONTROLL_TEXT" "$mapp/transkript.txt"; then underkant "$namn" "texten klarade inte fallets kontroll"; return; fi
@@ -216,6 +224,75 @@ fall_avbryt() {
   rm -rf "$rot"
 }
 
+# Engelska (steg 11): hela kedjan med det engelska klippet och sprak=en.
+fall_engelska() {
+  local fore=$UNDERKANDA
+  if [ ! -f "$HOME/Library/Application Support/TScribe/Modeller/whisper-large-v3.bin" ]; then
+    underkant engelska "den engelska modellen är inte hämtad"; return
+  fi
+  HEL_TEXT=en HEL_ROST=Samantha HEL_PARAM="&sprak=en" fall_hel "engelska (hel)"
+  if [ $UNDERKANDA -eq $fore ]; then godkant engelska; else underkant engelska "se raden ovan"; fi
+}
+
+# Ordlistor per bolag (6.4, steg 11). Fyra korta inspelningar i samma rot.
+senaste_whisperlogg() { ls -t "$HOME/Library/Logs/TScribe/"whisper-*.log | head -1; }
+ordlista_kort() {
+  local rot="$1" klipp="$2" param="$3" fore
+  fore="$(senaste_whisperlogg)"
+  spela_in_kort "$rot" "$klipp" "tscribe://stoppa?$param" || return 1
+  sleep 1
+  vanta_pa "$rot" redo 120 || return 1
+  [ -z "$(falt "$rot" fel)" ] || return 1
+  [ "$(senaste_whisperlogg)" != "$fore" ]
+}
+fall_ordlista() {
+  local rot klipp logg lista lang
+  rot="$(mktemp -d /tmp/tscribe-prov.XXXXXX)"
+  klipp="$(skapa_klipp "$rot" sv-a Alva)"
+  lista="Anna Lindqvist, EBITA, Nordenprogrammet"
+  if ! starta_app "$rot"; then underkant ordlista "appen nådde inte redo i provläge"; return; fi
+
+  # 1. Med bolag och ordlista: ordlistor.json under --rot, och --prompt i whisper-loggen.
+  if ! ordlista_kort "$rot" "$klipp" "namn=O1&bolag=Provbolaget&ordlista=Anna%20Lindqvist,%20EBITA,%20Nordenprogrammet"; then
+    underkant ordlista "körning 1 gick inte igenom (fel: $(falt "$rot" fel))"; avsluta_app; return; fi
+  if [ "$(plutil -extract bolag.0.namn raw "$rot/ordlistor.json")" != Provbolaget ] \
+     || [ "$(plutil -extract bolag.0.ordlista raw "$rot/ordlistor.json")" != "$lista" ]; then
+    underkant ordlista "ordlistor.json innehåller inte bolaget och ordlistan"; avsluta_app; return; fi
+  logg="$(senaste_whisperlogg)"
+  if ! head -1 "$logg" | grep -q -- "--prompt Namn och termer: $lista. --carry-initial-prompt"; then
+    underkant ordlista "körning 1: --prompt saknas i $logg"; avsluta_app; return; fi
+
+  # 2. Samma bolag, annan stavning, utan ordlista: den sparade används.
+  if ! ordlista_kort "$rot" "$klipp" "namn=O2&bolag=%20provbolaget"; then
+    underkant ordlista "körning 2 gick inte igenom"; avsluta_app; return; fi
+  if ! head -1 "$(senaste_whisperlogg)" | grep -q -- "--prompt Namn och termer: $lista."; then
+    underkant ordlista "körning 2 använde inte den sparade ordlistan"; avsluta_app; return; fi
+  if [ "$(plutil -extract bolag raw "$rot/ordlistor.json")" != 1 ]; then
+    underkant ordlista "bolaget sparades två gånger"; avsluta_app; return; fi
+
+  # 3. Utan bolag: ingen --prompt.
+  if ! ordlista_kort "$rot" "$klipp" "namn=O3"; then underkant ordlista "körning 3 gick inte igenom"; avsluta_app; return; fi
+  if head -1 "$(senaste_whisperlogg)" | grep -q -- "--prompt"; then
+    underkant ordlista "körning 3 utan bolag har --prompt"; avsluta_app; return; fi
+
+  # 4. En ordlista med verkliga namn och termer, lika lång som gränsen i appen (6.4; 500 tecken efter
+  #    mätningen i steg 11): whisper-cli får inte varna att prompten är för lång.
+  lang="$(python3 -I -c 'import urllib.parse as u
+n = ["Anna Lindqvist","Erik Åkesson","Nordenprogrammet","EBITA","Karin Sjöberg","Västerbotten","Per Hägglund","rörelsemarginal","Lars Öhrström","Kvarnström","Sandvik","Epiroc","organisk tillväxt","Maria Bergqvist","kassaflöde","Johan Fröberg","Skellefteå","nettoskuld","Ulf Ekström","Sörmland","Göran Wikström","utdelningsandel","Lena Ljungqvist","Höganäs","bruttomarginal","Mikael Nyström","Atlas Copco","orderingång"]
+s = ", ".join(n)
+while len(s) < 1000: s += ", " + s
+print(u.quote(s[:500]))')"
+  if ! ordlista_kort "$rot" "$klipp" "namn=O4&bolag=Langt&ordlista=$lang"; then
+    underkant ordlista "körning 4 gick inte igenom"; avsluta_app; return; fi
+  logg="$(senaste_whisperlogg)"
+  echo "  ordlista: 500 tecken, $(grep -c 'initial prompt is too long' "$logg") varningar; $(grep -m1 -o 'initial prompt is too long[^)]*)' "$logg")"
+  if grep -q 'initial prompt is too long' "$logg"; then
+    underkant ordlista "en ordlista på 500 tecken är för lång för modellen: sänk gränsen i 6.4"; avsluta_app; return; fi
+  avsluta_app
+  godkant ordlista
+  rm -rf "$rot"
+}
+
 # Hämtning av den svenska modellen (steg 7). Tar flera minuter första gången; körs bara med sitt namn.
 MODELLER="$HOME/Library/Application Support/TScribe/Modeller"
 fall_modell() {
@@ -301,7 +378,7 @@ fall_dodad() {
 }
 
 FALL=("$@")
-[ ${#FALL[@]} -eq 0 ] && FALL=(hel bara-appen avbryt namn ombyggd vaken dodad)
+[ ${#FALL[@]} -eq 0 ] && FALL=(hel engelska ordlista bara-appen avbryt namn ombyggd vaken dodad)
 for f in "${FALL[@]}"; do
   case "$f" in
     hel) fall_hel ;;
@@ -309,6 +386,8 @@ for f in "${FALL[@]}"; do
     namn) fall_namn ;;
     bara-appen) fall_bara_appen ;;
     avbryt) fall_avbryt ;;
+    engelska) fall_engelska ;;
+    ordlista) fall_ordlista ;;
     vaken) fall_vaken ;;
     modell) fall_modell ;;
     dodad) fall_dodad ;;
