@@ -13,6 +13,10 @@ struct TScribeApp: App {
             Etikett(tillstand: delegat.tillstand)
         }
         .menuBarExtraStyle(.menu)
+
+        Settings {
+            Installningsfonster(tillstand: delegat.tillstand)
+        }
     }
 }
 

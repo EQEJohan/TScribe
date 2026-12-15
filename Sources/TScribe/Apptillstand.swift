@@ -43,6 +43,10 @@ final class Apptillstand: ObservableObject {
     let register: Bolagsregister
     /// Det språk som är valt i menyn (6.5).
     @Published private(set) var sprak: String
+    /// Den app som är vald i inställningarna (9.4).
+    @Published private(set) var paketID: String
+    /// Räknas upp när registret ändras, så att fönster som visar det ritas om.
+    @Published private(set) var registerAndrat = 0
 
     init(provlage: Provlage?) {
         self.provlage = provlage
@@ -51,6 +55,7 @@ final class Apptillstand: ObservableObject {
         senastKlar = Installningar.senasteTranskript
         register = Bolagsregister(fil: provlage.map { $0.rot.appendingPathComponent("ordlistor.json") } ?? Bolagsregister.standardfil)
         sprak = Installningar.sprak
+        paketID = Installningar.fangstPaketID
         if let provlage {
             Logg.skriv("Startad i provläge, rot \(provlage.rot.path)")
         } else {
@@ -156,6 +161,7 @@ final class Apptillstand: ObservableObject {
         if let namn = val.bolag, !Bolagsregister.nyckel(namn).isEmpty {
             do {
                 let b = try register.anvand(namn: namn, ordlista: val.ordlista)
+                registerAndrat &+= 1
                 prompt = Ordlista.prompt(b.ordlista)
                 Logg.skriv("Bolaget \(b.namn): ordlista på \(b.ordlista.count) tecken")
             } catch {
@@ -178,6 +184,35 @@ final class Apptillstand: ObservableObject {
         Logg.skriv("Språk: \(nytt)")
         let modell = Modell.forSprak(nytt)
         if !modell.finns() && hamtning == nil { Task { await hamtaModell(sprak: nytt) } }
+    }
+
+    // MARK: Inställningsfönstret (9.4)
+
+    var spelarIn: Bool { if case .vilar = inspelning { return false } else { return true } }
+
+    func valjApp(_ id: String) {
+        guard !spelarIn, id != paketID else { return }
+        paketID = id
+        Installningar.satt(id, for: "fangstPaketID")
+        Logg.skriv("App att spela in: \(id)")
+    }
+
+    func andraOrdlista(_ bolag: String, till ordlista: String) {
+        do { try register.andraOrdlista(namn: bolag, till: ordlista) } catch { Logg.skriv("Ordlistorna kunde inte sparas: \(error)") }
+        registerAndrat &+= 1
+    }
+
+    /// Ger bolagets namn som det står i registret, eller nil om namnet är tomt.
+    func laggTillBolag(_ namn: String) -> String? {
+        let b: Bolag?
+        do { b = try register.laggTill(namn: namn) } catch { Logg.skriv("Ordlistorna kunde inte sparas: \(error)"); b = nil }
+        registerAndrat &+= 1
+        return b?.namn
+    }
+
+    func taBortBolag(_ namn: String) {
+        do { try register.taBort(namn: namn); Logg.skriv("Bolaget \(namn) borttaget") } catch { Logg.skriv("Ordlistorna kunde inte sparas: \(error)") }
+        registerAndrat &+= 1
     }
 
     // MARK: Jobbet (7.2, avsnitt 5 och 6)

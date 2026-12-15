@@ -78,6 +78,33 @@ public final class Bolagsregister {
         return b
     }
 
+    /// Inställningsfönstret (9.4): ändrar ett bolags ordlista utan att räkna det som använt.
+    public func andraOrdlista(namn: String, till ordlista: String) throws {
+        let n = Self.nyckel(namn)
+        guard let i = bolag.firstIndex(where: { Self.nyckel($0.namn) == n }) else { return }
+        bolag[i].ordlista = Ordlista.rensa(ordlista)
+        try spara()
+    }
+
+    /// Inställningsfönstret: lägger till ett bolag med tom ordlista. Finns det redan händer ingenting.
+    @discardableResult
+    public func laggTill(namn: String, tid: Date = Date()) throws -> Bolag? {
+        let rent = namn.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !rent.isEmpty else { return nil }
+        if let finns = hitta(rent) { return finns }
+        let b = Bolag(namn: rent, ordlista: "", senastAnvand: tid)
+        bolag.append(b)
+        try spara()
+        return b
+    }
+
+    /// Inställningsfönstret: tar bort ett bolag och dess ordlista.
+    public func taBort(namn: String) throws {
+        let n = Self.nyckel(namn)
+        bolag.removeAll { Self.nyckel($0.namn) == n }
+        try spara()
+    }
+
     public func spara() throws {
         try FileManager.default.createDirectory(at: fil.deletingLastPathComponent(), withIntermediateDirectories: true)
         let kodare = JSONEncoder()

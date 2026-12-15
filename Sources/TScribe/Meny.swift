@@ -11,14 +11,14 @@ struct Meny: View {
         // Inspelningsdelen
         switch tillstand.inspelning {
         case .vilar:
-            Button("Spela in från \(Appnamn.namn(Installningar.fangstPaketID))") {
-                Task { await tillstand.spelaIn(paketID: Installningar.fangstPaketID) }
+            Button("Spela in från \(Appnamn.namn(tillstand.paketID))") {
+                Task { await tillstand.spelaIn(paketID: tillstand.paketID) }
             }
         case .startar, .stoppar:
-            Button("Spela in från \(Appnamn.namn(Installningar.fangstPaketID))") {}
+            Button("Spela in från \(Appnamn.namn(tillstand.paketID))") {}
                 .disabled(true)
         case let .spelarIn(_, start):
-            let app = Appnamn.namn(Installningar.fangstPaketID)
+            let app = Appnamn.namn(tillstand.paketID)
             let _ = tillstand.tick
             Text("Spelar in från \(app) – \(Tidstext.langd(Date().timeIntervalSince(start)))")
             if tillstand.tyst {
@@ -64,7 +64,7 @@ struct Meny: View {
             Toggle("Svenska", isOn: Binding(get: { tillstand.sprak != "en" }, set: { if $0 { tillstand.valjSprak("sv") } }))
             Toggle("Engelska", isOn: Binding(get: { tillstand.sprak == "en" }, set: { if $0 { tillstand.valjSprak("en") } }))
         }
-        Button("Inställningar…") {}
+        SettingsLink { Text("Inställningar…") }
         Divider()
         Button("Avsluta TScribe") {
             NSApplication.shared.terminate(nil)

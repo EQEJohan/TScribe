@@ -674,7 +674,7 @@ Var appen är byggd ifrån står inte i inställningarna utan i appens Info.plis
 
 ### 9.4 Inställningsfönstret
 
-Ett SwiftUI-fönster (`Settings`-scen) som öppnas från menyn med `SettingsLink`. Fönstret kan hamna bakom andra fönster i en app utan Dock-ikon; anropa `NSApp.activate` när det öppnas **(att verifiera på Macen)**.
+Ett SwiftUI-fönster (`Settings`-scen) som öppnas från menyn med `SettingsLink`. Fönstret kan hamna bakom andra fönster i en app utan Dock-ikon; anropa `NSApp.activate` när det öppnas **(att verifiera på Macen)**. *Utfall i steg 12:* med `NSApp.activate` och `orderFrontRegardless` när fönstret visas kommer det överst; ägaren har prövat det.
 
 | Del | Text |
 |---|---|
@@ -1719,3 +1719,13 @@ Macen: macOS 26.5 (25F71), arm64, bara kommandoradsverktygen (`/Library/Develope
 - *Utfall på Macen:* med låst skärm går det inte att starta en inspelning; ScreenCaptureKit hittar inga fönster och appen svarar `appenArInteIgang`. Det hör till steg 15.
 - *Utfall på Macen, ordlistans verkan:* ett syntetiskt klipp på 58 sekunder där `Hjalmar Qvarfordt` sägs sex gånger och `Zethraeus Mekaniska` två gånger. Utan ordlista: 0 av 6 och 0 av 2 rätt (`Kvarfort`, `Zethreus`), andel felaktiga ord 0,144. Med ordlistan: 6 av 6 och 2 av 2, också efter de första 30 sekunderna, andel 0,076. Ägarens prov med riktigt tal gav rätt namn redan utan ordlista; vanliga namn behöver den inte.
 - *Ägarens prov:* ordlistan fylls i när samma bolag väljs igen.
+
+### Steg 12 (2026-12-15)
+
+- **Statusrad 5 och 6 och knappen `Sök efter uppdateringar nu`** byggs med uppdateringarna i steg 17–20. Fönstret har i övrigt allt i 9.4.
+- **`Lägg till bolag…`** öppnar en ruta med rubriken `Lägg till bolag`, fältet `Bolagets namn` och knapparna `Lägg till` och `Avbryt`. Designen anger inte de texterna. Ett namn som redan finns lägger inte till något, utan markerar det befintliga bolaget.
+- **En ordlista som ändras i fönstret sparas direkt**, och bolaget räknas inte som använt; ordningen i listan ändras alltså inte.
+- **Räknaren** visar `0 av 500 tecken`, efter gränsen i 6.4.
+- **Övriga appar i väljaren** är de vanliga appar som har ett fönster på skärmen, i bokstavsordning efter webbläsarna. Den valda appen finns alltid med i listan, också när den inte är igång.
+- **Statusraderna** läses om varannan sekund medan fönstret är öppet.
+- *Ägarens prov:* alla fyra godkända – fönstret kommer överst, ändrade och borttagna bolag syns i stoppdialogen, inspelning från en annan webbläsare fungerar och menyraden följer valet, och statusraderna stämmer.
