@@ -1693,3 +1693,14 @@ Macen: macOS 26.5 (25F71), arm64, bara kommandoradsverktygen (`/Library/Develope
 
 - **Tidsraden i `tscribe.log`:** efter varje lyckad transkribering skrivs en rad `Tider för <mapp>: ljud N min, ompackning X s, omvandling Y s, whisper-cli Z s (Q × realtid)`. Det är den raden steg 16 läser.
 - **Förhandsmätningen är ett test som bara körs på begäran,** eftersom den tar sex minuter: `TSCRIBE_TIDSMATNING=1 skript/test.sh --filter TidsmatningTest`. Annars hoppas det över och säger det. Resultatet står i 6.6.
+
+### Steg 10 (2026-12-15)
+
+- **Notiser i provläge visas inte.** Begäran skrivs i `tscribe.log` (`Notis begärd: <rubrik> / <text> (provläge, visas inte)`) men skickas inte till macOS, så att ägaren inte får en notis per kedjeprov. Det är den raden `hel` letar efter. Klicket på en notis prövas bara för hand, som 14.3 säger.
+- **Inställningarna ligger i provläge i `<rot>/installningar.plist`.** Steg 10 kräver att `senasteTranskript` sätts under `--rot`; designen sa inte hur. Alla inställningar läses och skrivs genom `Installningar`, som i provläge använder den filen i stället för appens vanliga inställningar.
+- **Minuterna i notisen** avrundas till närmaste hela minut, med `1 minut` i singular, och under en halv minut räknas som en minut.
+- **Notisen `Språkmodellen behöver hämtas`** skickas vid varje start där modellen för det valda språket saknas, inte bara vid den första. Designen har ingen inställning som minns att den skickats, och en start utan modell är sällsynt.
+- **Notisen `Språkmodellen kunde inte hämtas`** (avsnitt 11) skickas bara när en inspelning väntade på modellen. Texten säger att ljudet är sparat, vilket inte stämmer när hämtningen startades från menyn.
+- **`Inspelningen stoppades`** skickas när strömmen stoppas av systemet, med orsaken `<app> avslutades. Ljudet fram till dess är sparat.` Den fulla disken (avsnitt 11) är inte byggd än.
+- **Notiserna för uppdateringar och för avbrutna inspelningar vid start** finns som funktioner i `Notiser` men skickas först från de steg som bygger händelserna (12, 17–20).
+- *Utfall på Macen:* macOS svarade först `inte tillåtna` utan att ägaren såg någon fråga, troligen för att frågan kom när ingen satt vid datorn. Ägaren slog på notiserna i Systeminställningar ▸ Notiser. Därefter godkände ägaren båda proven: klicket på notisen och Senaste transkript öppnar `transkript.txt`.

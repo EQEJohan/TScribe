@@ -47,8 +47,12 @@ struct Meny: View {
         }
 
         // Den fasta delen
-        Button("Senaste transkript") {}
-            .disabled(true)
+        // Grå om inget finns, eller om filen inte längre finns (7.2, avsnitt 8).
+        let senaste = tillstand.senastKlar.flatMap { FileManager.default.fileExists(atPath: $0.path) ? $0 : nil }
+        Button("Senaste transkript") {
+            if let senaste { NSWorkspace.shared.open(senaste) }
+        }
+        .disabled(senaste == nil)
         let modell = Modell.forSprak(Installningar.sprak)
         if !modell.finns() && tillstand.hamtning == nil {
             Button("Hämta språkmodellen för \(modell.sprak == "en" ? "engelska" : "svenska") (\(modell.storlekText))") {

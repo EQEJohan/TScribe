@@ -75,8 +75,9 @@ skapa_klipp() { # skapa_klipp <rot> <provtext> <röst>
 langd() { verktyg mat "$1" | awk '/^LANGD/ { print int($2) }'; }
 
 fall_hel() {
-  local namn="${1:-hel}" rot klipp klipplangd mapp m l db
+  local namn="${1:-hel}" rot klipp klipplangd mapp m l db loggrader
   rot="$(mktemp -d /tmp/tscribe-prov.XXXXXX)"
+  loggrader="$(wc -l < "$HOME/Library/Logs/TScribe/tscribe.log" 2>/dev/null || echo 0)"
   klipp="$(skapa_klipp "$rot" sv-a Alva)"
   klipplangd="$(langd "$klipp")"
   if ! starta_app "$rot"; then underkant "$namn" "appen nådde inte redo i provläge"; return; fi
@@ -101,6 +102,10 @@ fall_hel() {
   if [ ! -d "$mapp" ]; then underkant "$namn" "mappen heter inte <datum>_Kedjeprov: $(ls "$rot/Transkriberingar")"; return; fi
   if [ -e "$mapp/inspelning.mov" ]; then underkant "$namn" "inspelning.mov finns kvar"; return; fi
   if [ "$(ls "$mapp" | tr '\n' ' ')" != "ljud.m4a transkript.srt transkript.txt " ]; then underkant "$namn" "mappen innehåller inte ljud.m4a, transkript.txt och transkript.srt och inget annat: $(ls "$mapp" | tr '\n' ' ')"; return; fi
+  # Steg 10: senastKlar, inställningen senasteTranskript och notisen.
+  if [ "$(falt "$rot" senastKlar)" != "$mapp/transkript.txt" ]; then underkant "$namn" "senastKlar pekar inte på transkript.txt: $(falt "$rot" senastKlar)"; return; fi
+  if [ "$(plutil -extract senasteTranskript raw "$rot/installningar.plist" 2>/dev/null)" != "$mapp/transkript.txt" ]; then underkant "$namn" "inställningen senasteTranskript är inte satt under --rot"; return; fi
+  if ! tail -n +$((loggrader + 1)) "$HOME/Library/Logs/TScribe/tscribe.log" | grep -q "Notis begärd: Transkriptet är klart / $(basename "$mapp") – 1 minut"; then underkant "$namn" "ingen notis begärd i tscribe.log"; return; fi
   andel="$(verktyg jamfor "$KOD/Tests/Provtexter/sv-a.txt" "$mapp/transkript.txt" | awk '/^ANDEL/ { print $2 }')"
   echo "  $namn: andel felaktiga ord $andel"
   if ! awk -v a="$andel" -v g="$GRANS" 'BEGIN { exit !(a != "" && a <= g) }'; then underkant "$namn" "andelen felaktiga ord $andel är över $GRANS"; return; fi

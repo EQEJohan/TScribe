@@ -38,8 +38,13 @@ final class Apptillstand: ObservableObject {
     private let vakenhet = Vakenhet()
     private var timer: Timer?
 
+    let notiser: Notiser
+
     init(provlage: Provlage?) {
         self.provlage = provlage
+        Installningar.provfil = provlage?.rot.appendingPathComponent("installningar.plist")
+        notiser = Notiser(provlage: provlage != nil)
+        senastKlar = Installningar.senasteTranskript
         if let provlage {
             Logg.skriv("Startad i provläge, rot \(provlage.rot.path)")
         } else {
@@ -47,6 +52,9 @@ final class Apptillstand: ObservableObject {
         }
         sokAvbrutna()
         skrivTillstand()
+        // Modellen saknas vid start (avsnitt 8): notisen hör ihop med menyraden Hämta språkmodellen.
+        let modell = Modell.forSprak(Installningar.sprak)
+        if !modell.finns() { notiser.modellenSaknas(storlek: modell.storlekText) }
     }
 
     /// Letar efter mappar med inspelning.mov, eller ljud.m4a utan transkript (3.4, 9.1).
@@ -110,6 +118,8 @@ final class Apptillstand: ObservableObject {
         }
         self.skrivare = skrivare
         tyst = false
+        tystnadsnotisSkickad = false
+        fangstPaketID = paketID
         vakenhet.borja()
         vakenhet.hallSkarmenTand(true)
         inspelning = .spelarIn(mapp: mapp, start: start)
@@ -157,6 +167,9 @@ final class Apptillstand: ObservableObject {
     private var ompackningstid: Double?
     private var transkriberare: Transkriberare?
     private var jobbAvbrutet = false
+    /// Den app som spelas in, för notiserna (avsnitt 8).
+    private var fangstPaketID = Installningar.fangstPaketID
+    private var tystnadsnotisSkickad = false
 
     private func transkribera(mapp: URL, sprak: String, ompackning: Double? = nil) async {
         jobbAvbrutet = false
@@ -175,6 +188,7 @@ final class Apptillstand: ObservableObject {
             await hamtaModell(sprak: sprak)
             guard modell.finns(), !jobbAvbrutet else {
                 Logg.skriv("Transkriberingen av \(mapp.lastPathComponent) gjordes inte: modellen saknas")
+                if !jobbAvbrutet && senasteFel == "modellhamtningMisslyckades" { notiser.modellenKundeInteHamtas(mapp: mapp) }
                 return
             }
         }
@@ -196,6 +210,7 @@ final class Apptillstand: ObservableObject {
         } catch {
             Logg.skriv("Omvandlingen till 16 kHz misslyckades: \(error)")
             senasteFel = "omvandlingMisslyckades"
+            notiser.transkriberingenMisslyckades(mapp: mapp)
             return
         }
         if jobbAvbrutet { try? FileManager.default.removeItem(at: wav); return }
@@ -222,6 +237,8 @@ final class Apptillstand: ObservableObject {
             try? FileManager.default.removeItem(at: wav)
             let txt = mapp.appendingPathComponent(Inspelningsmapp.transkriptText)
             senastKlar = txt
+            Installningar.senasteTranskript = txt
+            notiser.transkriptKlart(mapp: mapp, txt: txt, sekunder: ljudlangd)
             let whisper = Date().timeIntervalSince(borjan)
             Logg.skriv(String(format: "Transkriberat %@ på %.1f s", mapp.lastPathComponent, whisper))
             // Tidsraden (steg 9): ompackning, omvandling och whisper-cli var för sig, och ljudets längd.
@@ -229,15 +246,15 @@ final class Apptillstand: ObservableObject {
                               mapp.lastPathComponent, ljudlangd / 60,
                               ompackning.map { String(format: "%.1f s", $0) } ?? "–", omvandling, whisper,
                               ljudlangd > 0 ? whisper / ljudlangd : 0))
-            // Notisen och Senaste transkript kommer i steg 10.
         } catch Transkriberare.Fel.avbruten {
             try? FileManager.default.removeItem(at: wav)
             Logg.skriv("Transkriberingen av \(mapp.lastPathComponent) avbröts; ljudet behålls")
         } catch {
-            // Ljudet och loggen behålls, ljud-16k.wav tas bort (avsnitt 11). Notisen kommer i steg 10.
+            // Ljudet och loggen behålls, ljud-16k.wav tas bort (avsnitt 11).
             try? FileManager.default.removeItem(at: wav)
             Logg.skriv("whisper-cli misslyckades för \(mapp.lastPathComponent): \(error); logg \(logg.path)")
             senasteFel = "whisperMisslyckades"
+            notiser.transkriberingenMisslyckades(mapp: mapp)
         }
     }
 
@@ -380,14 +397,17 @@ final class Apptillstand: ObservableObject {
     /// Strömmen stoppades av systemet, till exempel när den inspelade appen avslutades (11).
     private func avbruten(_ fel: Error?) async {
         guard case let .spelarIn(mapp, start) = inspelning else { return }
+        let app = Appnamn.namn(fangstPaketID)
         stoppdialog?.stang()
         stoppdialog = nil
         inspelning = .stoppar
         await stangFil(mapp)
-        _ = await efterStopp(mapp: mapp, start: start, namn: nil)
+        let slutmapp = await efterStopp(mapp: mapp, start: start, namn: nil)
         inspelning = .vilar
         vakenhet.slappa()
+        sokAvbrutna()
         skrivTillstand()
+        notiser.inspelningenStoppades(mapp: slutmapp, orsak: "\(app) avslutades. Ljudet fram till dess är sparat.")
     }
 
     private func stangFil(_ mapp: URL) async {
@@ -412,7 +432,11 @@ final class Apptillstand: ObservableObject {
         guard case .spelarIn = inspelning else { return }
         self.tyst = tyst
         Logg.skriv(tyst ? "Tystnadsvakten slog till: inget ljud på 20 sekunder" : "Ljudet kom tillbaka")
-        // Notisen (avsnitt 8) skickas från steg 10.
+        // Notisen skickas en gång per inspelning (2.5, avsnitt 8).
+        if tyst && !tystnadsnotisSkickad {
+            tystnadsnotisSkickad = true
+            notiser.tystnad(app: Appnamn.namn(fangstPaketID))
+        }
         skrivTillstand()
     }
 
@@ -505,11 +529,37 @@ final class Apptillstand: ObservableObject {
 }
 
 /// Inställningarna i 9.3 som steg 3 behöver.
+/// Inställningarna (avsnitt 9.3). I provläge ligger de i `<rot>/installningar.plist` i stället för i
+/// appens vanliga inställningar, så att proven inte rör ägarens (14.3, Avvikelser steg 10).
 enum Installningar {
-    static var fangstPaketID: String {
-        UserDefaults.standard.string(forKey: "fangstPaketID") ?? "com.apple.Safari"
+    /// Sätts en gång vid start, innan något läser inställningarna.
+    nonisolated(unsafe) static var provfil: URL?
+
+    static func strang(_ nyckel: String) -> String? {
+        if let provfil {
+            return (NSDictionary(contentsOf: provfil) as? [String: Any])?[nyckel] as? String
+        }
+        return UserDefaults.standard.string(forKey: nyckel)
     }
-    static var sprak: String { UserDefaults.standard.string(forKey: "sprak") ?? "sv" }
+
+    static func satt(_ varde: String?, for nyckel: String) {
+        if let provfil {
+            var d = (NSDictionary(contentsOf: provfil) as? [String: Any]) ?? [:]
+            d[nyckel] = varde
+            (d as NSDictionary).write(to: provfil, atomically: true)
+        } else {
+            UserDefaults.standard.set(varde, forKey: nyckel)
+        }
+    }
+
+    static var fangstPaketID: String { strang("fangstPaketID") ?? "com.apple.Safari" }
+    static var sprak: String { strang("sprak") ?? "sv" }
+
+    /// Sökvägen till det transkript som blev klart senast (avsnitt 8, 9.3).
+    static var senasteTranskript: URL? {
+        get { strang("senasteTranskript").map { URL(fileURLWithPath: $0) } }
+        set { satt(newValue?.path, for: "senasteTranskript") }
+    }
 }
 
 enum Appnamn {
