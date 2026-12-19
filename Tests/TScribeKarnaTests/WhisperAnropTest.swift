@@ -11,7 +11,7 @@ import Testing
     @Test func svenskaUtanOrdlista() {
         #expect(anrop.argument == ["-m", "/m/kb-whisper-large.bin", "-f", "/a b/ljud-16k.wav", "-l", "sv",
                                    "-t", "6", "-bs", "5", "-bo", "5", "-otxt", "-osrt",
-                                   "-of", "/a b/transkript", "-pp"])
+                                   "-of", "/a b/transkript", "-pp", "-mc", "0"])
         #expect(anrop.textfil.path == "/a b/transkript.txt")
         #expect(anrop.srtfil.path == "/a b/transkript.srt")
     }
@@ -21,12 +21,21 @@ import Testing
         a.sprak = "en"
         a.modell = URL(fileURLWithPath: "/m/whisper-large-v3.bin")
         a.prompt = "Namn och termer: Anna \"Lindqvist\", EBITA."
-        #expect(a.argument.suffix(3) == ["--prompt", "Namn och termer: Anna \"Lindqvist\", EBITA.", "--carry-initial-prompt"])
+        #expect(a.argument.suffix(5) == ["-mc", "24", "--prompt", "Namn och termer: Anna \"Lindqvist\", EBITA.", "--carry-initial-prompt"])
         #expect(a.argument[5] == "en")
         a.bararPrompt = false
         #expect(a.argument.last == "Namn och termer: Anna \"Lindqvist\", EBITA.")
         a.prompt = ""
         #expect(!a.argument.contains("--prompt"))
+        #expect(a.argument.suffix(2) == ["-mc", "0"])
+    }
+
+    /// Taket för textsammanhanget: 0 utan ordlista, annars plats för prompten och inte mer.
+    @Test func kontexttak() {
+        #expect(WhisperAnrop.kontexttak(nil) == 0)
+        #expect(WhisperAnrop.kontexttak("") == 0)
+        #expect(WhisperAnrop.kontexttak(String(repeating: "a", count: 72)) == 41)
+        #expect(WhisperAnrop.kontexttak(String(repeating: "å", count: 520)) == 224)
     }
 
     @Test func forloppsrader() {

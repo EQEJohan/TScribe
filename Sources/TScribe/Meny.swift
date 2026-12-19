@@ -29,7 +29,7 @@ struct Meny: View {
             }
         }
 
-        // Ködelen (7.2). Kön med flera jobb kommer i steg 14.
+        // Ködelen (7.2).
         if let j = tillstand.jobb {
             switch j.steg {
             case .hamtarModell: EmptyView()   // visas av hämtningsraden nedan
@@ -37,13 +37,24 @@ struct Meny: View {
             case let .transkriberar(procent):
                 Text(procent.map { "Transkriberar \(j.namn) – \($0) %" } ?? "Transkriberar \(j.namn)")
             }
-            if case .hamtarModell = j.steg {} else {
-                Button("Avbryt transkriberingen") { tillstand.avbrytJobb() }
-            }
         }
         if let h = tillstand.hamtning {
             Text("Hämtar språkmodellen – \(Gigabyte.text(h.mottaget)) av \(h.totalt > 0 ? Gigabyte.text(h.totalt) : h.modell.storlekText.replacingOccurrences(of: " GB", with: "")) GB")
+        }
+        if tillstand.antalVantande > 0 {
+            Text(tillstand.antalVantande == 1 ? "I kö: 1 inspelning" : "I kö: \(tillstand.antalVantande) inspelningar")
+        }
+        if let j = tillstand.jobb {
+            if case .hamtarModell = j.steg {
+                Button("Avbryt hämtningen") { tillstand.avbrytJobb() }
+            } else {
+                Button("Avbryt transkriberingen") { tillstand.avbrytJobb() }
+            }
+        } else if tillstand.hamtning != nil {
             Button("Avbryt hämtningen") { tillstand.avbrytHamtning() }
+        }
+        if tillstand.antalVantande > 0 {
+            Button("Avbryt alla transkriberingar") { tillstand.avbrytAllaJobb() }
         }
 
         // Den fasta delen
@@ -57,7 +68,6 @@ struct Meny: View {
             Button("Transkribera avbruten inspelning (\(Datumtext.kort(Apptillstand.skapad(mapp))))") {
                 tillstand.visaAvbrutenDialog(mapp)
             }
-            .disabled(tillstand.jobb != nil || tillstand.spelarIn)   // kön kommer i steg 14
         }
         let modell = Modell.forSprak(tillstand.sprak)
         if !modell.finns() && tillstand.hamtning == nil {

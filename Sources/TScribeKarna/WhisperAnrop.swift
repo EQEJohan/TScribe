@@ -26,12 +26,23 @@ public struct WhisperAnrop: Sendable, Equatable {
     public var argument: [String] {
         var a = ["-m", modell.path, "-f", ljud.path, "-l", sprak,
                  "-t", String(tradar), "-bs", String(straltbredd), "-bo", String(basta),
-                 "-otxt", "-osrt", "-of", utfil.path, "-pp"]
+                 "-otxt", "-osrt", "-of", utfil.path, "-pp",
+                 "-mc", String(WhisperAnrop.kontexttak(prompt))]
         if let prompt, !prompt.isEmpty {
             a += ["--prompt", prompt]
             if bararPrompt { a.append("--carry-initial-prompt") }
         }
         return a
+    }
+
+    /// Taket för whispers textsammanhang (`-mc`), räknat i token och med prompten inräknad.
+    /// Whisper för annars vidare den text den nyss skrivit och kan fastna i en upprepning
+    /// resten av en lång inspelning (Avvikelser, steg 14). Utan prompt blir taket 0; med
+    /// prompt räcker det till prompten men nästan inget mer. Svenska ordlistor ger ungefär
+    /// 2,3 tecken per token; 1,8 ger marginal. 224 är modellens eget tak för prompten.
+    public static func kontexttak(_ prompt: String?) -> Int {
+        guard let prompt, !prompt.isEmpty else { return 0 }
+        return min(224, Int((Double(prompt.count) / 1.8).rounded(.up)) + 1)
     }
 
     public var textfil: URL { utfil.appendingPathExtension("txt") }

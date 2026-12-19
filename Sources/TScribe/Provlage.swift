@@ -19,6 +19,8 @@ struct Provlage {
     var transkriberingar: URL { rot.appendingPathComponent("Transkriberingar", isDirectory: true) }
     var tillstandsfil: URL { rot.appendingPathComponent("tillstand.json") }
 
+    struct Kopost: Encodable { let mapp: String; let steg: String }
+
     struct Tillstand: Encodable {
         var tillstand: String
         var mapp: String?
@@ -26,6 +28,8 @@ struct Provlage {
         var senastKlar: String?
         var avbrutna: [String] = []
         var tyst = false
+        var ko: [Kopost] = []
+        var klara: [String] = []
 
         func encode(to e: Encoder) throws {
             var c = e.container(keyedBy: Nyckel.self)
@@ -35,8 +39,10 @@ struct Provlage {
             try c.encode(senastKlar, forKey: .senastKlar)
             try c.encode(avbrutna, forKey: .avbrutna)
             try c.encode(tyst, forKey: .tyst)
+            try c.encode(ko, forKey: .ko)
+            try c.encode(klara, forKey: .klara)
         }
-        enum Nyckel: String, CodingKey { case tillstand, mapp, fel, senastKlar, avbrutna, tyst }
+        enum Nyckel: String, CodingKey { case tillstand, mapp, fel, senastKlar, avbrutna, tyst, ko, klara }
     }
 
     func skriv(_ t: Tillstand) {

@@ -28,7 +28,18 @@ final class Appdelegat: NSObject, NSApplicationDelegate {
 
     /// Den whisper-process som körs avslutas, och dess halvfärdiga utfiler tas bort (7.4).
     func applicationWillTerminate(_ notification: Notification) {
-        tillstand.avbrytJobb()
+        tillstand.vidAvslut()
+    }
+
+    /// Texterna i 7.4.
+    static func avslutsfraga(spelarIn: Bool, jobb: Int) -> String {
+        switch (spelarIn, jobb) {
+        case (true, 0): return "En inspelning pågår. Om du avslutar sparas ljudet, men det transkriberas inte nu."
+        case (true, 1): return "En inspelning pågår och en transkribering är inte klar. Om du avslutar sparas ljudet, men inget av det transkriberas nu."
+        case (true, _): return "En inspelning pågår och \(jobb) transkriberingar är inte klara. Om du avslutar sparas ljudet, men inget av det transkriberas nu."
+        case (false, 1): return "En transkribering pågår. Om du avslutar får du starta den igen från menyn."
+        default: return "\(jobb) transkriberingar är inte klara. Om du avslutar får du starta dem igen från menyn."
+        }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {
@@ -39,15 +50,18 @@ final class Appdelegat: NSObject, NSApplicationDelegate {
     /// I provläge visas ingen fråga.
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
         if avslutAvklarat { return .terminateNow }
-        guard case .spelarIn = tillstand.inspelning else { return .terminateNow }
+        let spelarIn = tillstand.spelarIn
+        let jobb = tillstand.antalJobb
+        guard spelarIn || jobb > 0 else { return .terminateNow }
         if tillstand.provlage == nil {
             let ruta = NSAlert()
-            ruta.messageText = "En inspelning pågår. Om du avslutar sparas ljudet, men det transkriberas inte nu."
+            ruta.messageText = Self.avslutsfraga(spelarIn: spelarIn, jobb: jobb)
             ruta.addButton(withTitle: "Avsluta")
             ruta.addButton(withTitle: "Fortsätt")
             NSApp.activate(ignoringOtherApps: true)
             guard ruta.runModal() == .alertFirstButtonReturn else { return .terminateCancel }
         }
+        guard spelarIn else { return .terminateNow }   // kön avbryts i applicationWillTerminate
         Task {
             await tillstand.avslutas()
             avslutAvklarat = true
@@ -64,7 +78,7 @@ struct Etikett: View {
     var body: some View {
         if case .spelarIn = tillstand.inspelning {
             Image(nsImage: Ikon.spelarIn)
-        } else if tillstand.hamtning != nil || tillstand.jobb != nil {
+        } else if tillstand.hamtning != nil || tillstand.antalJobb > 0 {
             Image(systemName: "hourglass")
         } else {
             Image(nsImage: Ikon.vilar)

@@ -152,8 +152,8 @@ spela_in_kort() {
   local rot="$1" klipp="$2" stopp="$3"
   starta_spelare "$klipp"
   open "tscribe://spela-in?paket=$SPELARE_ID"
-  vanta_pa "$rot" spelarIn 15 || { pkill -x TScribeSpelare; return 1; }
-  sleep 6
+  vanta_pa_nagot "$rot" "spelarIn spelarInOchArbetar" 15 || { pkill -x TScribeSpelare; return 1; }
+  sleep "${KORT_SEK:-6}"
   open "$stopp"
   pkill -x TScribeSpelare
 }
@@ -293,6 +293,101 @@ print(u.quote(s[:500]))')"
   rm -rf "$rot"
 }
 
+# Inspelning under transkribering (steg 14). Hjälpare: spela in ett helt klipp och stoppa med namn.
+spela_in_helt() {
+  local rot="$1" klipp="$2" namn="$3" l
+  l="$(langd "$klipp")"
+  starta_spelare "$klipp" --vanta 3
+  open "tscribe://spela-in?paket=$SPELARE_ID"
+  vanta_pa_nagot "$rot" "spelarIn spelarInOchArbetar" 15 || { pkill -x TScribeSpelare; return 1; }
+  for _ in $(seq 1 $((l + 20))); do pgrep -x TScribeSpelare >/dev/null || break; sleep 1; done
+  sleep 1
+  open "tscribe://stoppa?namn=$namn"
+  sleep 1
+}
+vanta_pa_nagot() {
+  local rot="$1" lagen="$2" sekunder="$3" t l
+  for _ in $(seq 1 $((sekunder * 2))); do
+    t="$(falt "$rot" tillstand)"
+    for l in $lagen; do [ "$t" = "$l" ] && return 0; done
+    sleep 0.5
+  done
+  return 1
+}
+andel_mot() { verktyg jamfor "$KOD/Tests/Provtexter/$1.txt" "$2" | awk '/^ANDEL/ { print $2 }'; }
+inom_grans() { awk -v a="$1" -v g="$GRANS" 'BEGIN { exit !(a != "" && a <= g) }'; }
+
+fall_samtidigt() {
+  local rot a b mest=0 vaken_hela=ja n logg da db
+  rot="$(mktemp -d /tmp/tscribe-prov.XXXXXX)"
+  a="$(skapa_klipp "$rot" sv-a Alva)"; b="$(skapa_klipp "$rot" sv-b Alva)"
+  if ! starta_app "$rot"; then underkant samtidigt "appen nådde inte redo i provläge"; return; fi
+  logg="$rot/vakt.txt"
+  ( while :; do echo "$(pgrep -x whisper-cli | wc -l | tr -d ' ') $(pmset -g assertions | grep -c 'PreventUserIdleSystemSleep named: "TScribe spelar in"')"; sleep 1; done ) > "$logg" &
+  local vakt=$!
+  spela_in_helt "$rot" "$a" A || { kill $vakt; underkant samtidigt "inspelning A startade inte"; avsluta_app; return; }
+  # A transkriberas nu; B spelas in under tiden.
+  if [ "$(falt "$rot" tillstand)" != arbetar ]; then echo "  samtidigt: efter stoppet av A är tillståndet $(falt "$rot" tillstand)"; fi
+  spela_in_helt "$rot" "$b" B || { kill $vakt; underkant samtidigt "inspelning B startade inte (fel: $(falt "$rot" fel))"; avsluta_app; return; }
+  if ! vanta_pa "$rot" redo 600; then kill $vakt; underkant samtidigt "nådde inte redo"; avsluta_app; return; fi
+  sleep 2
+  kill $vakt
+  local klara_a klara_b
+  klara_a="$(plutil -extract klara.0 raw "$rot/tillstand.json")"; klara_b="$(plutil -extract klara.1 raw "$rot/tillstand.json")"
+  avsluta_app
+  mest="$(awk '{ if ($1 > m) m = $1 } END { print m + 0 }' "$logg")"
+  # Vakenheten ska finnas från första raden där whisper eller inspelningen syns till sista raden med whisper.
+  # Sekunder utan vakenhet mellan den första och den sista sekunden då whisper-cli kördes.
+  n="$(awk '{ w[NR] = $1; v[NR] = $2; if ($1 > 0) { if (!f) f = NR; l = NR } } END { for (i = f; i <= l; i++) if (v[i] == 0) t++; print t + 0 }' "$logg")"
+  local d; d="$rot/Transkriberingar/$(date +%Y-%m-%d)"
+  da="$(andel_mot sv-a "${d}_A/transkript.txt")"; db="$(andel_mot sv-b "${d}_B/transkript.txt")"
+  echo "  samtidigt: högst $mest whisper-cli samtidigt; andel A $da, B $db; sekunder utan vakenhet under arbetet $n"
+  for m in "${d}_A" "${d}_B"; do
+    if [ "$(ls "$m" 2>/dev/null | tr '\n' ' ')" != "ljud.m4a transkript.srt transkript.txt " ]; then underkant samtidigt "$(basename "$m") har inte de tre filerna: $(ls "$m" 2>/dev/null | tr '\n' ' ')"; return; fi
+  done
+  if [ "$mest" -gt 1 ]; then underkant samtidigt "$mest whisper-cli kördes samtidigt"; return; fi
+  if ! inom_grans "$da" || ! inom_grans "$db"; then underkant samtidigt "andelen felaktiga ord är för hög (A $da, B $db)"; return; fi
+  if [ "$klara_a" != "${d}_A/transkript.txt" ] || [ "$klara_b" != "${d}_B/transkript.txt" ]; then underkant samtidigt "klara har inte A och B i den ordningen: $klara_a, $klara_b"; return; fi
+  if [ "$n" -gt 0 ]; then underkant samtidigt "vakenheten saknades $n sekunder medan något pågick"; return; fi
+  if pmset -g assertions | grep -q 'TScribe spelar in'; then underkant samtidigt "vakenheten finns kvar efteråt"; return; fi
+  godkant samtidigt
+  rm -rf "$rot"
+}
+
+# avbryt i kön (steg 14): A transkriberas, B ligger i kön. Först avbryt, sedan avbryt?alla=1.
+avbryt_omgang() {
+  local rot="$1" a="$2" b="$3" kommando="$4" na="$5" nb="$6"
+  spela_in_helt "$rot" "$a" "$na" || return 1
+  KORT_SEK=2 spela_in_kort "$rot" "$b" "tscribe://stoppa?namn=$nb" || return 2
+  for _ in $(seq 1 40); do [ "$(plutil -extract ko raw "$rot/tillstand.json" 2>/dev/null)" = 2 ] && break; sleep 0.5; done
+  [ "$(plutil -extract ko raw "$rot/tillstand.json")" = 2 ] || return 3
+  open "$kommando"
+  sleep 1
+  vanta_pa "$rot" redo 300 || return 4
+}
+fall_avbryt_i_ko() {
+  local rot a b d svar
+  rot="$(mktemp -d /tmp/tscribe-prov.XXXXXX)"
+  # A är text A och B efter varandra (80 sekunder), så att A fortfarande transkriberas när B läggs i kön.
+  a="$rot/klipp-ab.aiff"
+  say -v Alva -o "$a" "$(cat "$KOD/Tests/Provtexter/sv-a.txt" "$KOD/Tests/Provtexter/sv-b.txt")"
+  b="$(skapa_klipp "$rot" sv-b Alva)"
+  d="$rot/Transkriberingar/$(date +%Y-%m-%d)"
+  if ! starta_app "$rot"; then underkant avbryt-i-ko "appen nådde inte redo i provläge"; return; fi
+  avbryt_omgang "$rot" "$a" "$b" "tscribe://avbryt" A1 B1; svar=$?
+  if [ $svar -ne 0 ]; then underkant avbryt-i-ko "första omgången gick inte igenom (steg $svar, tillstånd $(falt "$rot" tillstand))"; avsluta_app; return; fi
+  avbryt_omgang "$rot" "$a" "$b" "tscribe://avbryt?alla=1" A2 B2; svar=$?
+  if [ $svar -ne 0 ]; then underkant avbryt-i-ko "andra omgången gick inte igenom (steg $svar, tillstånd $(falt "$rot" tillstand))"; avsluta_app; return; fi
+  avsluta_app
+  if [ "$(ls "${d}_A1" | tr '\n' ' ')" != "ljud.m4a " ]; then underkant avbryt-i-ko "A1 har inte bara ljud.m4a: $(ls "${d}_A1" | tr '\n' ' ')"; return; fi
+  if [ "$(ls "${d}_B1" | tr '\n' ' ')" != "ljud.m4a transkript.srt transkript.txt " ]; then underkant avbryt-i-ko "B1 blev inte klar: $(ls "${d}_B1" | tr '\n' ' ')"; return; fi
+  for m in A2 B2; do
+    if [ "$(ls "${d}_$m" | tr '\n' ' ')" != "ljud.m4a " ]; then underkant avbryt-i-ko "$m har inte bara ljud.m4a: $(ls "${d}_$m" | tr '\n' ' ')"; return; fi
+  done
+  godkant avbryt-i-ko
+  rm -rf "$rot"
+}
+
 # Hämtning av den svenska modellen (steg 7). Tar flera minuter första gången; körs bara med sitt namn.
 MODELLER="$HOME/Library/Application Support/TScribe/Modeller"
 fall_modell() {
@@ -390,7 +485,7 @@ fall_dodad() {
 }
 
 FALL=("$@")
-[ ${#FALL[@]} -eq 0 ] && FALL=(hel engelska ordlista bara-appen avbryt namn ombyggd vaken dodad)
+[ ${#FALL[@]} -eq 0 ] && FALL=(hel engelska ordlista samtidigt avbryt-i-ko bara-appen avbryt namn ombyggd vaken dodad)
 for f in "${FALL[@]}"; do
   case "$f" in
     hel) fall_hel ;;
@@ -400,6 +495,8 @@ for f in "${FALL[@]}"; do
     avbryt) fall_avbryt ;;
     engelska) fall_engelska ;;
     ordlista) fall_ordlista ;;
+    samtidigt) fall_samtidigt ;;
+    avbryt-i-ko) fall_avbryt_i_ko ;;
     vaken) fall_vaken ;;
     modell) fall_modell ;;
     dodad) fall_dodad ;;

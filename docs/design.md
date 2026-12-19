@@ -295,6 +295,7 @@ Appen startar `whisper-cli` med `Process`, med argumenten som en lista. Inget sk
   -osrt
   -of <mapp>/transkript
   -pp
+  -mc 0
   --prompt "<ordlistan>"
   --carry-initial-prompt
 ```
@@ -309,6 +310,7 @@ Appen startar `whisper-cli` med `Process`, med argumenten som en lista. Inget sk
 | `-otxt`, `-osrt` | Skriv text- och undertextfil | Ger `transkript.txt` och `transkript.srt`. |
 | `-of` | Utfilens sökväg utan ändelse | |
 | `-pp` | Skriv förlopp | Rader av formen `progress =  42%` kommer på stderr; appen läser procenttalet ur dem. |
+| `-mc` | Tak för textsammanhanget, i token | 0 utan ordlista, annars precis plats för prompten: whisper för då inte vidare tidigare text och kan inte fastna i en upprepning (Avvikelser, steg 14). |
 | `--prompt` | Inledande text till modellen | Bär bolagets ordlista (6.4). Utelämnas när inget bolag är valt eller ordlistan är tom. |
 | `--carry-initial-prompt` | Skicka med prompten till varje 30-sekundersfönster | Utan flaggan påverkar ordlistan bara den första halvminuten. Utelämnas tillsammans med `--prompt`. |
 
@@ -1740,3 +1742,16 @@ Macen: macOS 26.5 (25F71), arm64, bara kommandoradsverktygen (`/Library/Develope
 - **Provlägets `transkribera-avbruten`** tar den senaste avbrutna, eller den som `mapp=<mappens namn>` anger, och i övrigt samma parametrar som `stoppa`.
 - **`kedjeprov.sh dodad`** går nu i sin helhet. Jämförelsen mot facits början görs av `TScribeSkrivprov jamfor-borjan`. Spelaren väntar tre sekunder innan talet börjar, som i `hel`; utan det föll de första orden utanför inspelningen och jämförelsen blev förskjuten. *Utfall:* 15,96 sekunder läsbara efter `pkill -9` vid 20 sekunder, och efter omstart 0,022 felaktiga ord mot facits början.
 - *Ägarens prov:* tre minuter från Safari, tvångsavslutat och omstartat; notisen och menyraden visade rätt tid, och mappen fick namnet och de tre filerna.
+
+### Steg 14 (2026-12-15)
+
+- **Kön** är en egen typ i kärnan (`Transkriberingsko`), som kör ett jobb i taget i den ordning de lagts till. Ett jobb bär mappen, språket, prompten och, för en inspelning som just stoppats, ompackningen. Språk och ordlista bestäms alltså när jobbet läggs i kön, inte när det körs. En misslyckad eller avbruten transkribering släpper fram nästa.
+- **Avsluta med bara kö** (ingen inspelning): efter frågan i 7.4 avslutas appen direkt. Den pågående transkriberingen avbryts och dess `ljud-16k.wav` tas bort; `ljud.m4a` finns kvar, så inspelningen står bland de avbrutna vid nästa start.
+- **En avbruten inspelning som tas upp igen** packas om utanför kön och läggs sedan sist i den; den syns inte bland de avbrutna i menyn under tiden.
+- **Upprepningsslinga i långa inspelningar.** Ägarens första riktiga inspelning, 104 minuter engelska, transkriberades rätt i 22 minuter; därefter skrev whisper samma mening, `We're going to be a little bit more creative.`, i resten av inspelningen. Ljudet var jämnt omkring −20 dBFS hela vägen. Orsaken är att whisper för vidare den text den nyss skrivit som sammanhang till nästa fönster och kan fastna i den. Samma 20 minuter körda om med dagens flaggor fastnade igen, i en annan mening; med `-mc 0` (inget textsammanhang) blev de 200 rader utan upprepning, med lika många skiljetecken. Appen skickar därför alltid `-mc` (`--max-context`) i 6.3:
+  - **utan ordlista:** `-mc 0`;
+  - **med ordlista:** ett tak som räcker till prompten men nästan inget mer, ordlistans tecken delat med 1,8, plus 1, högst 224. Taket räknas med prompten inräknad: `-mc 0` tillsammans med `--carry-initial-prompt` stängde av ordlistan helt (`Hjalmar Kvarfurt` i stället för `Hjalmar Qvarfordt`), medan ett tak på promptens längd behöll den. `kedjeprov.sh ordlista` går igenom med 500 tecken och utan varning.
+  - *Utfall:* hela 104-minutersinspelningen körd om med `-mc 0` gav ungefär 17 000 ord, 640–890 ord per fem minuter hela vägen och ingen upprepad rad, på 12,3 minuter (0,12 × realtid). Skiljetecknen blir glesare i en del avsnitt, mest i frågestunden.
+  - Kontrollen av flaggorna i steg 19 bör ta med `--max-context`.
+  - Ett kedjeprov med lång inspelning läggs inte till: slingan går inte att framkalla med syntetiskt tal på beställning, och skyddet är argumentet, som provas i `WhisperAnropTest`.
+- *Ägarens prov, väntar:* två inspelningar efter varandra (menyraden `I kö: 1 inspelning`, ikonen), två notiser som var och en öppnar sin text, och frågan i 7.4 vid Avsluta. Ägaren tar dem i ett svep när alla steg är byggda.

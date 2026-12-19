@@ -56,10 +56,20 @@ final class Apptillstand: ObservableObject {
         register = Bolagsregister(fil: provlage.map { $0.rot.appendingPathComponent("ordlistor.json") } ?? Bolagsregister.standardfil)
         sprak = Installningar.sprak
         paketID = Installningar.fangstPaketID
+        ko = nil
         if let provlage {
             Logg.skriv("Startad i provläge, rot \(provlage.rot.path)")
         } else {
             Logg.skriv("Startad")
+        }
+        ko = Transkriberingsko(utfor: { [unowned self] in await self.utforJobb($0) },
+                               avbrytPagaende: { [unowned self] in self.avbrytPagaende() })
+        ko.vidAndring = { [unowned self] in
+            antalVantande = ko.vantande.count
+            antalJobb = ko.alla.count
+            uppdateraVakenhet()
+            sokAvbrutna()
+            skrivTillstand()
         }
         if let trasig = register.trasigFil { Logg.skriv("ordlistor.json gick inte att läsa; döpt om till \(trasig.lastPathComponent)") }
         sokAvbrutna()
@@ -77,6 +87,8 @@ final class Apptillstand: ObservableObject {
     func sokAvbrutna() {
         var aktiva = Set<URL>()
         if case let .spelarIn(mapp, _) = inspelning { aktiva.insert(mapp) }
+        for j in ko?.alla ?? [] { aktiva.insert(j.mapp) }
+        aktiva.formUnion(forbereds)
         avbrutna = Inspelningsmapp.avbrutna(i: transkriberingar, aktiva: aktiva)
         if !avbrutna.isEmpty {
             Logg.skriv("Avbrutna inspelningar: \(avbrutna.map(\.lastPathComponent).joined(separator: ", "))")
@@ -159,11 +171,9 @@ final class Apptillstand: ObservableObject {
         let slutmapp = await efterStopp(mapp: mapp, start: start, namn: val.namn)
         let ompackning = ompackningstid
         inspelning = .vilar
-        guard skaTranskriberas else { vakenhet.slappa(); skrivTillstand(); return }
-        let prompt = promptVidBekraftelse(val)
-        // Jobbet: modellen om den saknas, omvandlingen, whisper-cli (7.2). Görs här tills kön finns (steg 14).
-        // Ett jobb behåller det språk som gällde när stoppet bekräftades.
-        await transkribera(mapp: slutmapp, sprak: val.sprak, prompt: prompt, ompackning: ompackning)
+        guard skaTranskriberas else { uppdateraVakenhet(); sokAvbrutna(); skrivTillstand(); return }
+        // Jobbet läggs sist i kön, med det språk och den prompt som gällde när stoppet bekräftades (7.2).
+        laggIKo(Kojobb(mapp: slutmapp, sprak: val.sprak, prompt: promptVidBekraftelse(val), ompackning: ompackning))
     }
 
     /// Bolaget och dess ordlista sparas när stoppet bekräftas (6.4, 7.3). Ger prompten, eller nil.
@@ -187,9 +197,12 @@ final class Apptillstand: ObservableObject {
         (try? mapp.resourceValues(forKeys: [.creationDateKey]).creationDate) ?? Date()
     }
 
-    /// De fem senaste avbrutna, nyast överst, som inte är det jobb som körs (7.2).
+    /// Avbrutna mappar som packas om just nu, innan de läggs i kön.
+    private var forbereds: Set<URL> = []
+
+    /// De fem senaste avbrutna, nyast överst, som inte ligger i kön (7.2).
     var avbrutnaIMenyn: [URL] {
-        Array(avbrutna.filter { $0 != jobb?.mapp }.prefix(5))
+        Array(avbrutna.filter { !forbereds.contains($0) }.prefix(5))
     }
 
     /// Visar dialogen i sin andra form för en avbruten inspelning.
@@ -209,18 +222,14 @@ final class Apptillstand: ObservableObject {
 
     /// Steg 2 och 3 i 3.3 på den avbrutna filen, omdöpning om ett namn gavs, och sedan transkribering (3.4).
     func transkriberaAvbruten(_ mapp: URL, _ val: Stoppval) async {
-        guard jobb == nil, !spelarIn else {
-            Logg.skriv("Avbruten inspelning väntar: något annat pågår (kön kommer i steg 14)")
-            return
-        }
-        Logg.skriv("Transkriberar avbruten inspelning \(mapp.lastPathComponent)")
-        jobb = Jobb(mapp: mapp, steg: .forbereder)
-        vakenhet.borja()
-        skrivTillstand()
+        guard !ko.alla.contains(where: { $0.mapp == mapp }), !forbereds.contains(mapp) else { return }
+        Logg.skriv("Avbruten inspelning tas upp igen: \(mapp.lastPathComponent)")
+        // Ompackningen görs genast, utanför kön (7.2).
+        forbereds.insert(mapp)
         let slutmapp = await efterStopp(mapp: mapp, start: Self.skapad(mapp), namn: val.namn, behallNamnUtanNamn: true)
         let ompackning = ompackningstid
-        let prompt = promptVidBekraftelse(val)
-        await transkribera(mapp: slutmapp, sprak: val.sprak, prompt: prompt, ompackning: ompackning)
+        forbereds.remove(mapp)
+        laggIKo(Kojobb(mapp: slutmapp, sprak: val.sprak, prompt: promptVidBekraftelse(val), ompackning: ompackning))
     }
 
     // MARK: Språk (6.5)
@@ -278,6 +287,14 @@ final class Apptillstand: ObservableObject {
         }
     }
     @Published private(set) var jobb: Jobb?
+    /// Kön (7.2). Skapas i init.
+    private(set) var ko: Transkriberingsko!
+    /// Antalet jobb som väntar, för menyns rad `I kö: …`.
+    @Published private(set) var antalVantande = 0
+    /// Antalet jobb som inte är klara, det som körs medräknat (ikonen, 7.1; frågorna vid Avsluta, 7.4).
+    @Published private(set) var antalJobb = 0
+    /// De transkript som blivit klara sedan start, i tur och ordning (tillståndsfilen, 14.3).
+    private var klara: [URL] = []
     /// Tiden för den senaste ompackningen, för tidsraden i loggen (steg 9).
     private var ompackningstid: Double?
     private var transkriberare: Transkriberare?
@@ -286,16 +303,15 @@ final class Apptillstand: ObservableObject {
     private var fangstPaketID = Installningar.fangstPaketID
     private var tystnadsnotisSkickad = false
 
-    private func transkribera(mapp: URL, sprak: String, prompt: String? = nil, ompackning: Double? = nil) async {
+    /// Utför ett jobb ur kön (7.2): modellen om den saknas, omvandlingen, whisper-cli.
+    private func utforJobb(_ k: Kojobb) async -> Jobbutfall {
+        let mapp = k.mapp, sprak = k.sprak, prompt = k.prompt, ompackning = k.ompackning
         jobbAvbrutet = false
         senasteFel = nil
         let modell = Modell.forSprak(sprak)
         defer {
             jobb = nil
             transkriberare = nil
-            vakenhet.slappa()   // Macen hålls vaken tills transkriberingen är klar eller har misslyckats (avsnitt 4).
-            sokAvbrutna()       // en klar inspelning försvinner ur menyn, en misslyckad hamnar där
-            skrivTillstand()
         }
         // Saknas modellen hämtas den nu; inspelningen ligger redan säkert på disk (6.2).
         if !modell.finns() {
@@ -304,8 +320,9 @@ final class Apptillstand: ObservableObject {
             await hamtaModell(sprak: sprak)
             guard modell.finns(), !jobbAvbrutet else {
                 Logg.skriv("Transkriberingen av \(mapp.lastPathComponent) gjordes inte: modellen saknas")
-                if !jobbAvbrutet && senasteFel == "modellhamtningMisslyckades" { notiser.modellenKundeInteHamtas(mapp: mapp) }
-                return
+                if jobbAvbrutet { return .avbruten }
+                if senasteFel == "modellhamtningMisslyckades" { notiser.modellenKundeInteHamtas(mapp: mapp) }
+                return .misslyckad
             }
         }
         jobb = Jobb(mapp: mapp, steg: .forbereder)
@@ -327,16 +344,16 @@ final class Apptillstand: ObservableObject {
             Logg.skriv("Omvandlingen till 16 kHz misslyckades: \(error)")
             senasteFel = "omvandlingMisslyckades"
             notiser.transkriberingenMisslyckades(mapp: mapp)
-            return
+            return .misslyckad
         }
-        if jobbAvbrutet { try? FileManager.default.removeItem(at: wav); return }
+        if jobbAvbrutet { try? FileManager.default.removeItem(at: wav); return .avbruten }
 
         guard let program = WhisperAnrop.hittaProgram() else {
             try? FileManager.default.removeItem(at: wav)
             Logg.skriv("whisper-cli saknas")
             senasteFel = "whisperSaknas"
             if provlage == nil { visaWhisperSaknas() }
-            return
+            return .misslyckad
         }
         let anrop = WhisperAnrop(program: program, modell: modell.fil(), ljud: wav, sprak: sprak,
                                  utfil: mapp.appendingPathComponent("transkript"), prompt: prompt)
@@ -364,15 +381,19 @@ final class Apptillstand: ObservableObject {
                               mapp.lastPathComponent, ljudlangd / 60,
                               ompackning.map { String(format: "%.1f s", $0) } ?? "–", omvandling, whisper,
                               ljudlangd > 0 ? whisper / ljudlangd : 0))
+            klara.append(txt)
+            return .klar
         } catch Transkriberare.Fel.avbruten {
             try? FileManager.default.removeItem(at: wav)
             Logg.skriv("Transkriberingen av \(mapp.lastPathComponent) avbröts; ljudet behålls")
+            return .avbruten
         } catch {
             // Ljudet och loggen behålls, ljud-16k.wav tas bort (avsnitt 11).
             try? FileManager.default.removeItem(at: wav)
             Logg.skriv("whisper-cli misslyckades för \(mapp.lastPathComponent): \(error); logg \(logg.path)")
             senasteFel = "whisperMisslyckades"
             notiser.transkriberingenMisslyckades(mapp: mapp)
+            return .misslyckad
         }
     }
 
@@ -382,12 +403,38 @@ final class Apptillstand: ObservableObject {
         jobb = j
     }
 
-    /// Avbryter det jobb som körs (7.2). Ljudet behålls, och inspelningen hamnar bland de avbrutna.
-    func avbrytJobb() {
-        guard let jobb else { return }
+    /// Avbryter det jobb som körs (7.2); nästa i kön startar. Ljudet behålls, och inspelningen hamnar
+    /// bland de avbrutna.
+    func avbrytJobb() { ko.avbryt() }
+
+    /// Tömmer kön och avbryter det som körs (7.2).
+    func avbrytAllaJobb() { ko.avbrytAlla() }
+
+    /// När appen går ner: whisper-cli avslutas, och det pågående jobbets ljud-16k.wav tas bort direkt,
+    /// eftersom appen inte väntar på att processen ska avslutas (7.4). whisper-cli skriver sina utfiler
+    /// först när det är klart, så ett avbrutet jobb lämnar inga. Jobben blir avbrutna inspelningar.
+    func vidAvslut() {
+        let mapp = ko.pagaende?.mapp
+        ko.avbrytAlla()
+        if let mapp { try? FileManager.default.removeItem(at: mapp.appendingPathComponent(Inspelningsmapp.ljud16k)) }
+    }
+
+    /// Kön anropar detta för att avbryta det jobb som körs.
+    private func avbrytPagaende() {
         jobbAvbrutet = true
-        if case .hamtarModell = jobb.steg { avbrytHamtning() }
+        if case .hamtarModell = jobb?.steg { avbrytHamtning() }
         transkriberare?.avbryt()
+    }
+
+    /// Macen hålls vaken så länge en inspelning pågår eller kön inte är tom (avsnitt 4, 7.2).
+    private func uppdateraVakenhet() {
+        if spelarIn || !ko.arTom { vakenhet.borja() } else { vakenhet.slappa() }
+    }
+
+    /// Lägger ett jobb sist i kön.
+    private func laggIKo(_ k: Kojobb) {
+        Logg.skriv("I kön: \(k.mapp.lastPathComponent) (\(k.sprak)\(k.prompt == nil ? "" : ", med ordlista"))")
+        ko.laggTill(k)
     }
 
     @Published private(set) var senastKlar: URL?
@@ -526,7 +573,7 @@ final class Apptillstand: ObservableObject {
         await stangFil(mapp)
         let slutmapp = await efterStopp(mapp: mapp, start: start, namn: nil)
         inspelning = .vilar
-        vakenhet.slappa()
+        uppdateraVakenhet()
         sokAvbrutna()
         skrivTillstand()
         notiser.inspelningenStoppades(mapp: slutmapp, orsak: "\(app) avslutades. Ljudet fram till dess är sparat.")
@@ -628,7 +675,8 @@ final class Apptillstand: ObservableObject {
         case "hamta-modell":
             Task { await hamtaModell(sprak: k.parametrar["sprak"] ?? Installningar.sprak) }
         case "avbryt":
-            if jobb != nil { avbrytJobb() } else { avbrytHamtning() }
+            if k.parametrar["alla"] == "1" { avbrytAllaJobb() }
+            else if !ko.arTom { avbrytJobb() } else { avbrytHamtning() }
         case "avsluta":
             NSApp.terminate(nil)
         default:
@@ -640,13 +688,28 @@ final class Apptillstand: ObservableObject {
         guard let provlage else { return }
         var t = Provlage.Tillstand(tillstand: "redo", mapp: nil, fel: senasteFel, senastKlar: senastKlar?.path,
                                    avbrutna: avbrutna.map(\.path), tyst: tyst)
+        let arbetar = hamtning != nil || !(ko?.arTom ?? true)
         if case let .spelarIn(mapp, _) = inspelning {
-            t.tillstand = "spelarIn"; t.mapp = mapp.path
-        } else if hamtning != nil || jobb != nil {
+            t.tillstand = arbetar ? "spelarInOchArbetar" : "spelarIn"; t.mapp = mapp.path
+        } else if arbetar {
             t.tillstand = "arbetar"
         } else if senasteFel != nil {
             t.tillstand = "fel"
         }
+        t.ko = (ko?.alla ?? []).map { j in
+            let steg: String
+            if j.id == ko?.pagaende?.id, let jobb {
+                switch jobb.steg {
+                case .hamtarModell: steg = "hamtarModell"
+                case .forbereder: steg = "forbereder"
+                case .transkriberar: steg = "transkriberar"
+                }
+            } else {
+                steg = j.id == ko?.pagaende?.id ? "forbereder" : "vantar"
+            }
+            return Provlage.Kopost(mapp: j.mapp.path, steg: steg)
+        }
+        t.klara = klara.map(\.path)
         provlage.skriv(t)
     }
 
