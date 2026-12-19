@@ -53,6 +53,19 @@ import Testing
         #expect(l.mestSamtidigt == 1)
     }
 
+    /// Medan whisper uppdateras står kön still; jobben väntar och körs sedan i ordning (6.7).
+    @Test func pausadKoVantar() async {
+        let l = Latsas(), k = Self.ko(l)
+        k.pausad = true
+        k.laggTill(Self.jobb("A")); k.laggTill(Self.jobb("B"))
+        try? await Task.sleep(nanoseconds: 300_000_000)
+        #expect(l.startade.isEmpty)
+        #expect(k.vantande.count == 2)
+        k.pausad = false
+        await Self.vantaTom(k)
+        #expect(l.utfall.map(\.0) == ["A", "B"])
+    }
+
     @Test func felSlapperFramNasta() async {
         let l = Latsas(), k = Self.ko(l)
         l.misslyckas = ["A"]

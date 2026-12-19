@@ -31,10 +31,11 @@ enum Hjalpskript {
 /// körning av den låtsade whisper-cli med appens argument, utan modell.
 @Suite struct WhisperUppdateringTest {
     static func uppdatering(_ brew: String, _ lager: Ordbokslager, _ logg: URL) -> WhisperUppdatering {
-        WhisperUppdatering(brew: brew, lager: lager, loggmapp: logg) { cli in
+        WhisperUppdatering(brew: brew, lager: lager, loggmapp: logg) { cli, medCarry in
             let ut = FileManager.default.temporaryDirectory.appendingPathComponent("wk-\(UUID().uuidString)")
-            let a = WhisperAnrop(program: cli, modell: URL(fileURLWithPath: "/m"), ljud: URL(fileURLWithPath: "/l"),
+            var a = WhisperAnrop(program: cli, modell: URL(fileURLWithPath: "/m"), ljud: URL(fileURLWithPath: "/l"),
                                  sprak: "sv", utfil: ut, prompt: "Namn och termer: prov.")
+            a.bararPrompt = medCarry
             let k = await Korning.kor(cli.path, a.argument, tidsgrans: 30)
             defer { try? FileManager.default.removeItem(at: a.textfil); try? FileManager.default.removeItem(at: a.srtfil) }
             return WhisperKontroll.korningGodkand(avslutskod: k.status, stderr: k.fel, txt: a.textfil, srt: a.srtfil)
@@ -118,6 +119,24 @@ enum Hjalpskript {
         #expect(r.utfall == .underkand)
         #expect(lager.strang("whisperReserv") == nil)
         #expect(lager.strang("whisperKontrollUtfall") == "underkand")
+    }
+
+    /// En tidigare reserv som fungerar används vidare när varken den nya eller den nyss gamla gör det.
+    @Test func tidigareReservAnvandsVidare() async throws {
+        let t = try TillfalligMapp()
+        let brew = try Hjalpskript.nyBrew(i: t.url, installerad: "1.8.2")
+        let reserv = t.url.appendingPathComponent("Cellar/whisper.cpp/1.8.2/bin/whisper-cli").path
+        try Hjalpskript.satt(t.url, "nasta", "1.8.3")
+        try Hjalpskript.satt(t.url, "nasta-typ", "utan-srt")
+        let lager = Ordbokslager()
+        _ = await Self.uppdatering(brew, lager, t.url.appendingPathComponent("loggar")).uppdatera()
+        #expect(lager.strang("whisperReserv") == reserv)
+        try Hjalpskript.satt(t.url, "nasta", "1.8.4")
+        try Hjalpskript.satt(t.url, "nasta-typ", "utan-srt")
+        try Hjalpskript.satt(t.url, "gamla-bort", "1")
+        let r = await Self.uppdatering(brew, lager, t.url.appendingPathComponent("loggar")).uppdatera()
+        #expect(r.utfall == .reserv)
+        #expect(lager.strang("whisperReserv") == reserv)
     }
 
     /// `whisperKontrollBehovs` är sant medan uppgraderingen körs.

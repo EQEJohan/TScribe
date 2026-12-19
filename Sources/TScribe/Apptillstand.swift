@@ -87,6 +87,7 @@ final class Apptillstand: ObservableObject {
                               arbetar: { [unowned self] in self.spelarIn || !self.ko.arTom })
         underhall.vidAndring = { [unowned self] in skrivTillstand() }
         underhall.vidFel = { [unowned self] kod in senasteFel = kod; skrivTillstand() }
+        underhall.pausaKon = { [unowned self] p in ko.pausad = p; skrivTillstand() }
         skrivTillstand()
         // Modellen saknas vid start (avsnitt 8): notisen hör ihop med menyraden Hämta språkmodellen.
         let modell = Modell.forSprak(Installningar.sprak)
@@ -297,7 +298,8 @@ final class Apptillstand: ObservableObject {
         let mapp: URL
         var steg: Steg
         /// Mappens namn utan datum (7.2).
-        var namn: String {
+        var namn: String { Jobb.namn(mapp) }
+        static func namn(_ mapp: URL) -> String {
             let n = mapp.lastPathComponent
             return n.count > 11 && n.dropFirst(10).first == "_" ? String(n.dropFirst(11)) : n
         }
@@ -371,8 +373,12 @@ final class Apptillstand: ObservableObject {
             if provlage == nil { visaWhisperSaknas() }
             return .misslyckad
         }
-        let anrop = WhisperAnrop(program: program, modell: modell.fil(), ljud: wav, sprak: sprak,
+        var anrop = WhisperAnrop(program: program, modell: modell.fil(), ljud: wav, sprak: sprak,
                                  utfil: mapp.appendingPathComponent("transkript"), prompt: prompt)
+        // Utan --carry-initial-prompt i den installerade versionen verkar ordlistan bara i början (6.3, 6.7).
+        if Installningar.strang("whisperKontrollUtfall") == "godkandUtanCarry" && program.path != Installningar.strang("whisperReserv") {
+            anrop.bararPrompt = false
+        }
         let logg = Logg.mapp.appendingPathComponent(Transkriberare.loggnamn())
         let t = Transkriberare(anrop: anrop, logg: logg) { [weak self] procent in
             Task { @MainActor in self?.forloppTranskribering(procent) }
@@ -732,7 +738,11 @@ final class Apptillstand: ObservableObject {
             else if !ko.arTom { avbrytJobb() } else { avbrytHamtning() }
         case "kontrollera":
             if k.parametrar["vad"] == "app" { Task { await underhall.kontrolleraApp() } }
+            else if k.parametrar["vad"] == "whisper" { Task { await underhall.kontrolleraWhisper() } }
             else { Logg.skriv("kontrollera: okänt vad=\(k.parametrar["vad"] ?? "")") }
+        case "uppdatera-whisper":
+            senasteFel = nil
+            underhall.uppdateraWhisper()
         case "uppdatera-app":
             senasteFel = nil
             underhall.uppdateraApp()
@@ -772,6 +782,8 @@ final class Apptillstand: ObservableObject {
         if let u = underhall {
             t.app = Provlage.Appfalt(commit: u.version.commit, tillganglig: u.appTillganglig?.commit,
                                      steg: u.appUppdateras ? "uppdaterar" : nil)
+            t.whisper = Provlage.Whisperfalt(installerad: u.whisperInstallerad, tillganglig: u.whisperTillganglig,
+                                             steg: u.whisperSteg?.rawValue, kontroll: u.whisperUtfall)
         }
         provlage.skriv(t)
     }
@@ -810,9 +822,21 @@ enum Installningar {
     /// whisper-cli enligt 6.1. I provläge kan `whisperUtanFastaPlatser` = `1` stänga av de fasta platserna,
     /// så att felet whisperSaknas går att framkalla (steg 15).
     static func whisperProgram() -> URL? {
-        WhisperAnrop.hittaProgram(sokvag: strang("whisperSokvag"), reserv: strang("whisperReserv"),
-                                  fastaPlatser: !(provfil != nil && strang("whisperUtanFastaPlatser") == "1"))
+        // Med en egen brewSokvag (testerna, 9.3) räknas dess prefix som första fasta plats.
+        // Ordningen i 6.1: whisperSokvag, whisperReserv, de fasta platserna.
+        let utanFasta = provfil != nil && strang("whisperUtanFastaPlatser") == "1"
+        if let brew = strang("brewSokvag") {
+            let cli = Brew.whisperCli(brew: brew)
+            return WhisperAnrop.hittaProgram(sokvag: strang("whisperSokvag"), reserv: strang("whisperReserv"), fastaPlatser: false)
+                ?? (FileManager.default.isExecutableFile(atPath: cli.path) ? cli : nil)
+        }
+        return WhisperAnrop.hittaProgram(sokvag: strang("whisperSokvag"), reserv: strang("whisperReserv"), fastaPlatser: !utanFasta)
     }
+
+    static var brew: String { strang("brewSokvag") ?? Brew.standardsokvag }
+
+    /// Inställningarna som ett lager för kärnans WhisperUppdatering.
+    static let lager: Installningslager = Applager()
 
     /// Ledigt diskutrymme där inspelningarna hamnar. I provläge kan `provLedigtUtrymme` (byte, som text)
     /// låtsas att disken är full (steg 15); värdet läses om vid varje kontroll.
@@ -833,6 +857,11 @@ enum Installningar {
         get { strang("senasteTranskript").map { URL(fileURLWithPath: $0) } }
         set { satt(newValue?.path, for: "senasteTranskript") }
     }
+}
+
+final class Applager: Installningslager, @unchecked Sendable {
+    func strang(_ nyckel: String) -> String? { Installningar.strang(nyckel) }
+    func satt(_ varde: String?, for nyckel: String) { Installningar.satt(varde, for: nyckel) }
 }
 
 enum Appnamn {

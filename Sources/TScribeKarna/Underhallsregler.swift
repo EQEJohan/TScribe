@@ -68,4 +68,22 @@ public enum Underhallsregler {
         default: return ("TScribe kunde inte uppdateras", "Den gamla versionen körs vidare. Klicka för att se loggen.")
         }
     }
+
+    /// Statusrad 5 i inställningsfönstret (9.4). `reserv` är sökvägen i `whisperReserv`, vars version
+    /// läses ur mappen i Cellar.
+    public static func whisperStatus(brewFinns: Bool, installerad: String?, tillganglig: String?, last: Bool,
+                                     utfall: String?, reserv: String?, kontrollerad: Date?) -> String {
+        guard brewFinns else { return "Homebrew hittades inte – whisper kontrolleras inte." }
+        let v = installerad ?? "?"
+        if utfall == "underkand" { return "whisper \(v) fungerar inte. Kör i Terminal: brew reinstall whisper-cpp" }
+        if utfall == "reserv", let reserv {
+            let delar = reserv.split(separator: "/")
+            let gammal = delar.count >= 3 ? String(delar[delar.count - 3]) : reserv
+            return "whisper \(gammal) används – version \(v) fungerar inte med TScribe."
+        }
+        if last { return "whisper \(v) – låst i Homebrew (brew pin), kontrolleras inte." }
+        if let tillganglig { return "whisper \(v) – version \(tillganglig) finns." }
+        guard let kontrollerad else { return "whisper \(v) – inte kontrollerad ännu." }
+        return "whisper \(v) – senaste versionen. Kontrollerad \(Datumtext.kort(kontrollerad))."
+    }
 }

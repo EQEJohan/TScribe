@@ -31,6 +31,9 @@ struct Meny: View {
         }
 
         // Ködelen (7.2).
+        if tillstand.jobb == nil, underhall.whisperSteg != nil, let forsta = tillstand.ko.vantande.first {
+            Text("Väntar på att whisper uppdateras – \(Apptillstand.Jobb.namn(forsta.mapp))")
+        }
         if let j = tillstand.jobb {
             switch j.steg {
             case .hamtarModell: EmptyView()   // visas av hämtningsraden nedan
@@ -59,13 +62,30 @@ struct Meny: View {
         }
 
         // Underhållsdelen (7.2): bara när det finns något att uppdatera eller en uppdatering körs.
+        let whisperRad = Underhallsregler.whisperRad(installerad: underhall.whisperInstallerad,
+                                                     tillganglig: underhall.whisperTillganglig,
+                                                     last: underhall.whisperLast, nagotPagar: underhall.nagotPagar)
+        let appRad = Underhallsregler.appRad(tillganglig: underhall.appTillganglig?.datum, nagotPagar: underhall.nagotPagar)
+        let whisperTrasig = underhall.whisperUtfall == "underkand" && underhall.whisperSteg == nil
+        if underhall.whisperSteg != nil || whisperRad != nil || whisperTrasig || underhall.appUppdateras || appRad != nil {
+            Divider()
+        }
+        switch underhall.whisperSteg {
+        case .uppdaterar?: Text("Uppdaterar whisper till \(underhall.whisperMal ?? "ny version")…")
+        case .kontrollerar?: Text("Kontrollerar whisper \(underhall.whisperMal ?? underhall.whisperInstallerad ?? "")…")
+        case nil:
+            if whisperTrasig {
+                Label("whisper fungerar inte – se Inställningar", systemImage: "exclamationmark.triangle")
+            }
+            if let whisperRad {
+                Button(whisperRad) { underhall.uppdateraWhisper() }
+                    .disabled(underhall.nagotPagar)
+            }
+        }
         if underhall.appUppdateras {
-            Divider()
             Text("Uppdaterar TScribe – appen startar om när det är klart")
-        } else if let rad = Underhallsregler.appRad(tillganglig: underhall.appTillganglig?.datum,
-                                                    nagotPagar: underhall.nagotPagar) {
-            Divider()
-            Button(rad) { underhall.uppdateraApp() }
+        } else if let appRad {
+            Button(appRad) { underhall.uppdateraApp() }
                 .disabled(underhall.nagotPagar)
         }
 

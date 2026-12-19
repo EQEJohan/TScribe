@@ -120,6 +120,19 @@ struct Installningsfonster: View {
                         }
                     }
                 }
+                // Statusrad 5 (9.4).
+                HStack {
+                    Text(underhall.whisperStatusrad())
+                    if underhall.whisperUtfall == "underkand" {
+                        Spacer()
+                        Button("Kontrollera igen") { underhall.kontrolleraWhisperIgen() }
+                            .disabled(underhall.nagotPagar)
+                    } else if underhall.whisperTillganglig != nil {
+                        Spacer()
+                        Button("Uppdatera") { underhall.uppdateraWhisper() }
+                            .disabled(underhall.nagotPagar)
+                    }
+                }
                 // Statusrad 6 (9.4).
                 HStack {
                     Text(underhall.statusrad())
@@ -130,7 +143,7 @@ struct Installningsfonster: View {
                     }
                 }
                 Button("Sök efter uppdateringar nu") {
-                    Task { await underhall.kontrolleraApp() }
+                    Task { await underhall.kontrolleraAlla() }
                 }
                 .disabled(underhall.nagotPagar || underhall.kontrollerar)
             }

@@ -60,11 +60,11 @@ starta_spelare() {
   sleep 1
 }
 
-starta_app() {
-  local rot="$1"
+starta_app() { # starta_app <rot> [fler startargument]
+  local rot="$1"; shift
   pkill -x TScribe 2>/dev/null
   for _ in $(seq 1 20); do pgrep -x TScribe >/dev/null || break; sleep 0.5; done
-  open -n "$APP" --args --provlage --rot "$rot"
+  open -n "$APP" --args --provlage --rot "$rot" "$@"
   vanta_pa "$rot" redo 15
 }
 
@@ -85,6 +85,7 @@ langd() { verktyg mat "$1" | awk '/^LANGD/ { print int($2) }'; }
 fall_hel() {
   local namn="${1:-hel}" rot klipp klipplangd mapp m l db loggrader
   rot="$(mktemp -d /tmp/tscribe-prov.XXXXXX)"
+  [ -n "${FORE_START:-}" ] && "$FORE_START" "$rot"
   loggrader="$(wc -l < "$HOME/Library/Logs/TScribe/tscribe.log" 2>/dev/null || echo 0)"
   klipp="$(skapa_klipp "$rot" "${HEL_TEXT:-sv-a}" "${HEL_ROST:-Alva}")"
   klipplangd="$(langd "$klipp")"
@@ -702,8 +703,137 @@ fall_sjalvuppdatering() {
   if [ $UNDERKANDA -eq $fore ]; then godkant sjalvuppdatering; rm -rf "$t" "$rot"; fi
 }
 
+# Ett låtsat Homebrew (Tests/Hjalpskript/) under <mapp>, med whisper 1.9.6 som ett skal runt det riktiga.
+ny_brew() { "$KOD/Tests/Hjalpskript/ny-brew.sh" "$1" 1.9.6 "${2:-skal}"; }
+brewfil() { printf '%s' "$3" > "$1/prov/$2"; }
+
+# whisper-koll (14.3): kontrollen mot Homebrew, och att fel inte syns.
+fall_whisper_koll() {
+  local rot p brew borjan fore=$UNDERKANDA rader
+  rot="$(mktemp -d /tmp/tscribe-prov.XXXXXX)"; p="$rot/brew"
+  brew="$(ny_brew "$p")"
+  brewfil "$p" nasta 9.9.9; brewfil "$p" outdated-sov 30
+  satt_installning "$rot" brewSokvag "$brew"
+  # (a) Svaret dröjer 30 sekunder; redo ska nås utan att vänta på det.
+  borjan=$(date +%s)
+  if ! starta_app "$rot" --kontroller; then underkant whisper-koll "(a) appen nådde inte redo"; return; fi
+  [ $(( $(date +%s) - borjan )) -le 5 ] || underkant whisper-koll "(a) redo nåddes först efter $(( $(date +%s) - borjan )) s"
+  vanta_falt "$rot" whisper.tillganglig 9.9.9 75 || underkant whisper-koll "(a) whisper.tillganglig är '$(falt "$rot" whisper.tillganglig)', inte 9.9.9"
+  rm -f "$p/prov/outdated-sov"
+  # (b) Avslutskod 1, som utan nätverk.
+  brewfil "$p" outdated-kod 1
+  rader="$(loggrader)"
+  open "tscribe://kontrollera?vad=whisper"; sleep 4
+  [ "$(falt "$rot" whisper.tillganglig)" = 9.9.9 ] || underkant whisper-koll "(b) whisper.tillganglig ändrades till '$(falt "$rot" whisper.tillganglig)'"
+  [ -z "$(falt "$rot" fel)" ] || underkant whisper-koll "(b) fel är '$(falt "$rot" fel)'"
+  loggen_efter "$rader" | grep -q "Kontrollen av whisper misslyckades" || underkant whisper-koll "(b) ingen rad om försöket i tscribe.log"
+  # (c) Skräp i svaret.
+  rm -f "$p/prov/outdated-kod"; brewfil "$p" outdated-skrap 1
+  rader="$(loggrader)"
+  open "tscribe://kontrollera?vad=whisper"; sleep 4
+  [ "$(falt "$rot" whisper.tillganglig)" = 9.9.9 ] || underkant whisper-koll "(c) whisper.tillganglig ändrades till '$(falt "$rot" whisper.tillganglig)'"
+  [ -z "$(falt "$rot" fel)" ] || underkant whisper-koll "(c) fel är '$(falt "$rot" fel)'"
+  loggen_efter "$rader" | grep -q "Kontrollen av whisper misslyckades" || underkant whisper-koll "(c) ingen rad om försöket i tscribe.log"
+  avsluta_app
+  if [ $UNDERKANDA -eq $fore ]; then godkant whisper-koll; rm -rf "$rot"; fi
+}
+
+# Väntar tills ingen uppdatering eller kontroll av whisper pågår.
+vanta_whisper_klar() {
+  local i
+  for i in $(seq 1 $(($2 * 2))); do [ -z "$(falt "$1" whisper.steg)" ] && [ -n "$(falt "$1" whisper.kontroll)" ] && return 0; sleep 0.5; done
+  return 1
+}
+uppdatera_whisper() { # uppdatera_whisper <rot>: startar och väntar tills gången är klar
+  open "tscribe://uppdatera-whisper"; sleep 1
+  for _ in $(seq 1 20); do [ -n "$(falt "$1" whisper.steg)" ] && break; sleep 0.5; done
+  vanta_whisper_klar "$1" 300
+}
+installning() { plutil -extract "$2" raw "$1/installningar.plist" 2>/dev/null || true; }
+WU_BREW=""; WU_RESERV=""
+wu_installningar() { satt_installning "$1" brewSokvag "$WU_BREW"; [ -n "$WU_RESERV" ] && satt_installning "$1" whisperReserv "$WU_RESERV"; }
+
+# whisper-uppdatering (14.3): gången i 6.7 mot ett låtsat brew.
+fall_whisper_uppdatering() {
+  local rot p brew klipp idag n fore=$UNDERKANDA vantade
+  rot="$(mktemp -d /tmp/tscribe-prov.XXXXXX)"; p="$rot/brew-ab"
+  klipp="$(skapa_klipp "$rot" sv-a Alva)"; idag="$rot/Transkriberingar/$(date +%Y-%m-%d)"
+  brew="$(ny_brew "$p")"
+  satt_installning "$rot" brewSokvag "$brew"
+  if ! starta_app "$rot"; then underkant whisper-uppdatering "appen nådde inte redo"; return; fi
+  # (a) Till ett skal runt den riktiga.
+  brewfil "$p" nasta 9.9.10; brewfil "$p" nasta-typ skal
+  uppdatera_whisper "$rot" || underkant whisper-uppdatering "(a) gången blev aldrig klar"
+  [ "$(falt "$rot" whisper.kontroll)" = godkand ] || underkant whisper-uppdatering "(a) kontrollen är '$(falt "$rot" whisper.kontroll)'"
+  [ -z "$(installning "$rot" whisperReserv)" ] || underkant whisper-uppdatering "(a) whisperReserv är satt"
+  grep -q "^cleanup" "$p/prov/anrop.log" || underkant whisper-uppdatering "(a) cleanup anropades inte"
+  # (b) Till en utan --output-srt; den gamla finns kvar.
+  brewfil "$p" nasta 9.9.11; brewfil "$p" nasta-typ utan-srt
+  uppdatera_whisper "$rot" || underkant whisper-uppdatering "(b) gången blev aldrig klar"
+  [ "$(falt "$rot" whisper.kontroll)" = reserv ] || underkant whisper-uppdatering "(b) kontrollen är '$(falt "$rot" whisper.kontroll)'"
+  WU_RESERV="$(installning "$rot" whisperReserv)"
+  [ "$WU_RESERV" = "$p/Cellar/whisper.cpp/9.9.10/bin/whisper-cli" ] || underkant whisper-uppdatering "(b) whisperReserv är '$WU_RESERV'"
+  avsluta_app
+  n=$UNDERKANDA
+  WU_BREW="$brew" FORE_START=wu_installningar fall_hel "whisper-uppdatering (b, hel med reserven)"
+  [ $UNDERKANDA -eq $n ] || underkant whisper-uppdatering "(b) hel gick inte igenom med reserven"
+  WU_RESERV=""
+  # (c) Som (b), men den gamla är borta: ett nytt prefix.
+  p="$rot/brew-c"; brew="$(ny_brew "$p")"
+  satt_installning "$rot" brewSokvag "$brew"; plutil -remove whisperReserv "$rot/installningar.plist" 2>/dev/null
+  brewfil "$p" nasta 9.9.12; brewfil "$p" nasta-typ utan-srt; brewfil "$p" gamla-bort 1
+  if ! starta_app "$rot"; then underkant whisper-uppdatering "(c) appen nådde inte redo"; return; fi
+  uppdatera_whisper "$rot" || underkant whisper-uppdatering "(c) gången blev aldrig klar"
+  [ "$(falt "$rot" whisper.kontroll)" = underkand ] || underkant whisper-uppdatering "(c) kontrollen är '$(falt "$rot" whisper.kontroll)'"
+  spela_in_kort "$rot" "$klipp" "tscribe://stoppa?namn=Underkand" || underkant whisper-uppdatering "(c) inspelningen startade inte"
+  vanta_pa "$rot" fel 120
+  [ "$(falt "$rot" fel)" = whisperMisslyckades ] || underkant whisper-uppdatering "(c) fel är '$(falt "$rot" fel)', inte whisperMisslyckades"
+  [ -f "${idag}_Underkand/ljud.m4a" ] || underkant whisper-uppdatering "(c) ljud.m4a saknas"
+  # (d) upgrade ger avslutskod 1: ett nytt prefix med ett fungerande skal.
+  p="$rot/brew-d"; brew="$(ny_brew "$p")"; satt_installning "$rot" brewSokvag "$brew"
+  brewfil "$p" nasta 9.9.13; brewfil "$p" upgrade-kod 1
+  uppdatera_whisper "$rot" || underkant whisper-uppdatering "(d) gången blev aldrig klar"
+  [ "$(falt "$rot" fel)" = whisperUppdateringMisslyckades ] || underkant whisper-uppdatering "(d) fel är '$(falt "$rot" fel)'"
+  [ "$(falt "$rot" whisper.kontroll)" = godkand ] || underkant whisper-uppdatering "(d) kontrollen är '$(falt "$rot" whisper.kontroll)'"
+  rm -f "$p/prov/upgrade-kod"
+  # (e) Under en inspelning.
+  : > "$p/prov/anrop.log"
+  starta_spelare "$klipp"
+  open "tscribe://spela-in?paket=$SPELARE_ID"
+  vanta_pa_nagot "$rot" "spelarIn spelarInOchArbetar" 15 || underkant whisper-uppdatering "(e) inspelningen startade inte"
+  open "tscribe://uppdatera-whisper"; sleep 2
+  [ "$(falt "$rot" fel)" = upptagen ] || underkant whisper-uppdatering "(e) fel är '$(falt "$rot" fel)', inte upptagen"
+  grep -q "^upgrade" "$p/prov/anrop.log" && underkant whisper-uppdatering "(e) upgrade anropades"
+  open "tscribe://stoppa?namn=UnderInspelning"; pkill -x TScribeSpelare
+  vanta_pa_nagot "$rot" "redo fel" 180
+  # (f) upgrade sover 20 sekunder; under tiden en kort inspelning.
+  brewfil "$p" upgrade-sov 20; brewfil "$p" nasta-typ skal
+  open "tscribe://uppdatera-whisper"
+  vanta_falt "$rot" whisper.steg uppdaterar 10 || underkant whisper-uppdatering "(f) uppdateringen startade inte (fel '$(falt "$rot" fel)')"
+  # Spelaren väntar 3 sekunder innan klippet börjar, så att inspelningen får med början (som i hel).
+  starta_spelare "$klipp" --vanta 3
+  open "tscribe://spela-in?paket=$SPELARE_ID"
+  vanta_pa_nagot "$rot" "spelarIn spelarInOchArbetar" 10 || underkant whisper-uppdatering "(f) inspelningen startade inte genast"
+  sleep 11; open "tscribe://stoppa?namn=Vantar"; pkill -x TScribeSpelare
+  vantade=nej
+  for _ in $(seq 1 120); do
+    [ -z "$(falt "$rot" whisper.steg)" ] && break
+    plutil -extract ko json -o - "$rot/tillstand.json" 2>/dev/null | grep -q '"steg":"vantar"' && vantade=ja
+    plutil -extract ko json -o - "$rot/tillstand.json" 2>/dev/null | grep -qE '"steg":"(forbereder|transkriberar)"' && { underkant whisper-uppdatering "(f) jobbet startade medan whisper uppdaterades"; break; }
+    sleep 0.5
+  done
+  [ "$vantade" = ja ] || underkant whisper-uppdatering "(f) jobbet stod aldrig som vantar"
+  vanta_pa_nagot "$rot" "redo fel" 300
+  [ -s "${idag}_Vantar/transkript.txt" ] || underkant whisper-uppdatering "(f) transkriptet saknas"
+  andel="$(verktyg jamfor-borjan "$KOD/Tests/Provtexter/sv-a.txt" "${idag}_Vantar/transkript.txt" | awk '/^ANDEL/ { print $2 }')"
+  echo "  whisper-uppdatering (f): andel felaktiga ord mot facits början $andel"
+  inom_grans "$andel" || underkant whisper-uppdatering "(f) andelen felaktiga ord $andel är över $GRANS"
+  avsluta_app
+  if [ $UNDERKANDA -eq $fore ]; then godkant whisper-uppdatering; rm -rf "$rot"; fi
+}
+
 FALL=("$@")
-[ ${#FALL[@]} -eq 0 ] && FALL=(hel engelska ordlista samtidigt avbryt-i-ko bara-appen avbryt namn ombyggd vaken dodad fel spelare-dodad installera-igen sjalvuppdatering)
+[ ${#FALL[@]} -eq 0 ] && FALL=(hel engelska ordlista samtidigt avbryt-i-ko bara-appen avbryt namn ombyggd vaken dodad fel spelare-dodad installera-igen sjalvuppdatering whisper-koll whisper-uppdatering)
 for f in "${FALL[@]}"; do
   case "$f" in
     hel) fall_hel ;;
@@ -722,6 +852,8 @@ for f in "${FALL[@]}"; do
     spelare-dodad) fall_spelare_dodad ;;
     installera-igen) fall_installera_igen ;;
     sjalvuppdatering) fall_sjalvuppdatering ;;
+    whisper-koll) fall_whisper_koll ;;
+    whisper-uppdatering) fall_whisper_uppdatering ;;
     *) underkant "$f" "okänt fall" ;;
   esac
 done

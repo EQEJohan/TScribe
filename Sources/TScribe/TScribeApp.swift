@@ -42,7 +42,7 @@ final class Appdelegat: NSObject, NSApplicationDelegate {
         let spelarIn = tillstand.spelarIn
         let jobb = tillstand.antalJobb
         // Texterna i 7.4; en inspelning eller transkribering väger tyngre än en uppdatering.
-        guard let fraga = Underhallsregler.avslutsfraga(spelarIn: spelarIn, jobb: jobb, whisperArbetar: false,
+        guard let fraga = Underhallsregler.avslutsfraga(spelarIn: spelarIn, jobb: jobb, whisperArbetar: tillstand.underhall.whisperSteg != nil,
                                                         appUppdateras: tillstand.underhall.appUppdateras)
         else { return .terminateNow }
         if tillstand.provlage == nil {

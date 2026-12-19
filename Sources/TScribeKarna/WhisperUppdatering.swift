@@ -21,12 +21,13 @@ public struct WhisperUppdatering: Sendable {
     public let brew: String
     public let lager: Installningslager
     public let loggmapp: URL
-    /// Del 2 för en viss `whisper-cli`: sant när körningen godkänns.
-    public let korning: @Sendable (URL) async -> Bool
+    /// Del 2 för en viss `whisper-cli`: sant när körningen godkänns. Det andra argumentet säger om
+    /// `--carry-initial-prompt` ska med, vilket det inte ska när hjälptexten saknar flaggan.
+    public let korning: @Sendable (URL, Bool) async -> Bool
     public var tidsgransKontroll: TimeInterval = 120
     public var tidsgransUppgradering: TimeInterval = 20 * 60
 
-    public init(brew: String, lager: Installningslager, loggmapp: URL, korning: @escaping @Sendable (URL) async -> Bool) {
+    public init(brew: String, lager: Installningslager, loggmapp: URL, korning: @escaping @Sendable (URL, Bool) async -> Bool) {
         self.brew = brew; self.lager = lager; self.loggmapp = loggmapp; self.korning = korning
     }
 
@@ -66,7 +67,7 @@ public struct WhisperUppdatering: Sendable {
         let h = await Korning.kor(cli.path, ["--help"], tidsgrans: 60)
         let hjalp = WhisperKontroll.tolkaHjalp(h.fel + h.ut, avslutskod: h.status)
         if case .underkand = hjalp { return (hjalp, false) }
-        return (hjalp, await korning(cli))
+        return (hjalp, await korning(cli, hjalp == .godkand))
     }
 
     // MARK: Uppdateringen
@@ -82,7 +83,7 @@ public struct WhisperUppdatering: Sendable {
     }
 
     /// Hela gången: `whisperKontrollBehovs` är sant under tiden och falskt efteråt.
-    public func uppdatera(nu: Date = Date()) async -> Resultat {
+    public func uppdatera(nu: Date = Date(), vidKontroll: @Sendable () async -> Void = {}) async -> Resultat {
         let fore = await installerad()
         lager.satt("1", for: "whisperKontrollBehovs")
         let f = DateFormatter()
@@ -94,6 +95,7 @@ public struct WhisperUppdatering: Sendable {
         try? ("$ brew upgrade --formula \(Brew.formel)\n" + u.ut + u.fel + "\navslutskod \(u.status)\n")
             .write(to: logg, atomically: true, encoding: .utf8)
         let efter = await installerad()
+        await vidKontroll()
 
         if u.status != 0 || efter == nil || efter == fore {
             // Uppdateringen blev inte av: kontrollen körs på det som nu är installerat (avsnitt 11).
@@ -108,16 +110,24 @@ public struct WhisperUppdatering: Sendable {
             let g = await kontrollera(cli: gammalCli)
             gammal = WhisperKontroll.utfall(hjalp: g.hjalp, korning: g.korning, gammalGodkand: nil) != .underkand
         }
-        let utfall = WhisperKontroll.utfall(hjalp: hjalp, korning: korning, gammalGodkand: gammal)
+        var utfall = WhisperKontroll.utfall(hjalp: hjalp, korning: korning, gammalGodkand: gammal)
+        // En reservversion från en tidigare uppdatering som fortfarande fungerar används vidare.
+        var reservKvar = false
+        if utfall == .underkand, let r = lager.strang("whisperReserv"), r != gammalCli?.path {
+            let g = await kontrollera(cli: URL(fileURLWithPath: r))
+            reservKvar = WhisperKontroll.utfall(hjalp: g.hjalp, korning: g.korning, gammalGodkand: nil) != .underkand
+            if reservKvar { utfall = .reserv }
+        }
         switch utfall {
         case .godkand, .godkandUtanCarry:
             _ = await Korning.kor(brew, ["cleanup", Brew.formel], tidsgrans: tidsgransKontroll)
             lager.satt(nil, for: "whisperReserv")
             lager.satt(efter, for: "whisperVerifieradVersion")
         case .reserv:
-            lager.satt(gammalCli?.path, for: "whisperReserv")
+            if !reservKvar { lager.satt(gammalCli?.path, for: "whisperReserv") }
         case .underkand:
-            break
+            // Ingen fungerar: en reserv som inte heller klarar kontrollen ska inte väljas före den installerade.
+            lager.satt(nil, for: "whisperReserv")
         }
         lager.satt(utfall.rawValue, for: "whisperKontrollUtfall")
         lager.satt(efter, for: "whisperInstallerad")

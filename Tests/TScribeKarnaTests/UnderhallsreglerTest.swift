@@ -61,3 +61,17 @@ import Testing
         #expect(Underhallsregler.appUtfall(avslutskod: 6).rubrik == "TScribe kunde inte uppdateras")
     }
 }
+
+@Suite struct WhisperStatusTest {
+    @Test func statusrad5() {
+        let s = Underhallsregler.whisperStatus
+        #expect(s(false, "1.9.6", nil, false, nil, nil, nil) == "Homebrew hittades inte – whisper kontrolleras inte.")
+        #expect(s(true, "1.8.2", "1.8.3", false, "godkand", nil, Date()) == "whisper 1.8.2 – version 1.8.3 finns.")
+        #expect(s(true, "1.8.3", nil, false, "reserv", "/opt/homebrew/Cellar/whisper.cpp/1.8.2/bin/whisper-cli", Date())
+                == "whisper 1.8.2 används – version 1.8.3 fungerar inte med TScribe.")
+        #expect(s(true, "1.8.3", nil, false, "underkand", nil, Date()) == "whisper 1.8.3 fungerar inte. Kör i Terminal: brew reinstall whisper-cpp")
+        #expect(s(true, "1.8.2", "1.8.3", true, "godkand", nil, Date()) == "whisper 1.8.2 – låst i Homebrew (brew pin), kontrolleras inte.")
+        #expect(s(true, "1.8.2", nil, false, nil, nil, nil) == "whisper 1.8.2 – inte kontrollerad ännu.")
+        #expect(s(true, "1.8.2", nil, false, "godkand", nil, Date()).hasPrefix("whisper 1.8.2 – senaste versionen. Kontrollerad "))
+    }
+}

@@ -26,6 +26,11 @@ public final class Transkriberingsko {
     public private(set) var vantande: [Kojobb] = []
     public private(set) var pagaende: Kojobb?
     public var arTom: Bool { pagaende == nil && vantande.isEmpty }
+    /// Sant medan whisper uppdateras eller kontrolleras (6.7, 7.2): inget nytt jobb startar, och de som
+    /// läggs till väntar. Ett jobb som redan körs får köra klart.
+    public var pausad = false {
+        didSet { if !pausad, pagaende == nil, !vantande.isEmpty { Task { await korNasta() } } }
+    }
     /// Alla jobb som inte är klara, det som körs först.
     public var alla: [Kojobb] { (pagaende.map { [$0] } ?? []) + vantande }
 
@@ -44,7 +49,7 @@ public final class Transkriberingsko {
     public func laggTill(_ jobb: Kojobb) {
         vantande.append(jobb)
         vidAndring()
-        if pagaende == nil { Task { await korNasta() } }
+        if pagaende == nil, !pausad { Task { await korNasta() } }
     }
 
     /// Avbryter det jobb som körs; nästa startar.
@@ -68,7 +73,7 @@ public final class Transkriberingsko {
     }
 
     private func korNasta() async {
-        while pagaende == nil, !vantande.isEmpty {
+        while pagaende == nil, !pausad, !vantande.isEmpty {
             let jobb = vantande.removeFirst()
             pagaende = jobb
             vidAndring()

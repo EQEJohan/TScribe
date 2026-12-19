@@ -398,6 +398,7 @@ Det här är uppskattningar, inte mätningar. Byggsteg 9 mäter. *Första siffro
 ```
 
 - `brew list --versions whisper-cpp` ger raden `whisper-cpp 1.8.2`, som är den installerade versionen när inget nyare finns. Versionsnumren här och i resten av dokumentet är exempel.
+- *Utfall i steg 19 (Homebrew 2026-12, whisper 1.9.6):* formeln heter nu `whisper.cpp` (se 6.1), och appen frågar under det namnet. `brew outdated --json=v2 --formula whisper.cpp` svarar `{"formulae": [], "casks": []}` med avslutskod 0 när inget nyare finns; med en nyare version har posten fälten ovan, med `"name": "whisper.cpp"`. `brew list --versions whisper.cpp` ger `whisper.cpp 1.9.6`, och avslutskod 1 för en formel som inte finns. Svaren ligger som testdata i `BrewTest`. **Utan nätverk** (`https_proxy=http://127.0.0.1:9`) ger `brew outdated` också avslutskod 0 och en tom lista, men skriver `Error: Failed to download https://formulae.brew.sh/api/internal/packages.arm64_tahoe.jws.json!` på stderr. Avslutskoden räcker alltså inte: `Brew` räknar en rad som börjar med `Error:` på stderr som en misslyckad kontroll, och då ändras ingenting (`BrewTest.natverkNereOchSkrap`). `whisper-cli --version` finns i Homebrews version och ger `whisper.cpp version: 1.9.6`. Kontrollen nedan godkände den installerade `whisper-cli` med KB-Whisper; den riktiga körningen tog 5,0 sekunder. `whisper-cli --help` med den fulla sökvägen i Cellar (`/opt/homebrew/Cellar/whisper.cpp/1.9.6/bin/whisper-cli`) fungerar, vilket är ett första besked om att reservversionen går att köra.
 - Miljö för alla anrop till `brew`: `PATH=/opt/homebrew/bin:/usr/bin:/bin:/usr/sbin:/sbin` (en app som startas från Finder har inte skalets `PATH`) och `HOMEBREW_NO_ENV_HINTS=1`. Sökvägen till `brew` kan bytas med den dolda inställningen `brewSokvag`; testerna använder det.
 
 **Så att starten inte blir långsammare.**
@@ -415,7 +416,7 @@ Det här är uppskattningar, inte mätningar. Byggsteg 9 mäter. *Första siffro
 **Uppdateringen.** När raden väljs:
 
 1. `whisperKontrollBehovs` sätts till sant (9.3), så att kontrollen görs även om appen avslutas eller kraschar mitt i.
-2. `brew upgrade --formula whisper-cpp` körs med `HOMEBREW_NO_INSTALL_CLEANUP=1`, så att den gamla versionen ligger kvar i `/opt/homebrew/Cellar/whisper-cpp/<gammal version>/` tills den nya är kontrollerad **(att verifiera på Macen: sökvägen)**. All utdata skrivs till `~/Library/Logs/TScribe/whisper-uppdatering-<datum>_<tid>.log`. Tidsgräns 20 minuter.
+2. `brew upgrade --formula whisper-cpp` körs med `HOMEBREW_NO_INSTALL_CLEANUP=1`, så att den gamla versionen ligger kvar i `/opt/homebrew/Cellar/whisper-cpp/<gammal version>/` tills den nya är kontrollerad **(att verifiera på Macen: sökvägen)**. *Utfall i steg 19:* mappen heter `Cellar/whisper.cpp/<version>/`. All utdata skrivs till `~/Library/Logs/TScribe/whisper-uppdatering-<datum>_<tid>.log`. Tidsgräns 20 minuter.
 3. Den installerade versionen läses på nytt med `brew list --versions`. Är den densamma som förut har uppdateringen inte gjorts, och det räknas som ett fel (avsnitt 11).
 4. Kontrollen nedan körs.
 5. Godkänd kontroll: `brew cleanup whisper-cpp` tar bort den gamla versionen, `whisperReserv` töms, `whisperVerifieradVersion` sätts och notisen i avsnitt 8 skickas.
@@ -1792,3 +1793,18 @@ Macen: macOS 26.5 (25F71), arm64, bara kommandoradsverktygen (`/Library/Develope
 - **Notisen `TScribe är uppdaterad`** skickas också i provläge (den loggas då bara), eftersom `senastKordCommit` läses ur provlägets inställningar.
 - **`pkill` och `pgrep` med `-a`** i `bygg.sh`. Utan flaggan hoppar de på macOS över sina egna förfäder, och när skriptet startas från appen är appen en förfader: den avslutades aldrig, bytet gjordes ändå, och `open` aktiverade bara den gamla processen. Hittat av `sjalvuppdatering`, steg 6.
 - **`kedjeprov.sh sjalvuppdatering`** följer 14.3. Klonen får bara det som är incheckat, så provet kräver att arbetet är incheckat; det körs därför efter den lokala incheckningen och före push.
+
+### Steg 19 (2026-12-19)
+
+- **Formelnamnet `whisper.cpp`** används i alla anrop till Homebrew, och `Brew` godtar båda namnen i svaret. Texterna till användaren (`brew install whisper-cpp`, `brew reinstall whisper-cpp`) står kvar ordagrant, eftersom det gamla namnet fungerar som alias.
+- **`Error:` på stderr** räknas som en misslyckad kontroll (6.7, utfall i steg 19).
+- **`--max-context` är med bland flaggorna** som kontrollen kräver, eftersom appen använder `-mc` sedan steg 14.
+- **Den riktiga körningen får veta om `--carry-initial-prompt` ska med.** Saknas flaggan i hjälptexten görs körningen utan den, och jobben körs sedan utan den så länge `whisperKontrollUtfall` är `godkandUtanCarry` (gäller inte reservversionen).
+- **En tidigare reserv som fortfarande fungerar används vidare**, när varken den nya eller den nyss gamla versionen klarar kontrollen; annars töms `whisperReserv` vid underkänt, så att en trasig reserv inte väljs före den installerade.
+- **Statusrad 5 utan någon kontroll ännu** lyder `whisper 1.9.6 – inte kontrollerad ännu.`; 9.4 har ingen text för det läget.
+- **Jämförelsen mot `whisperVerifieradVersion` vid start** görs 15 sekunder efter start, med kontrollen mot Homebrew, och i provläge bara med `--kontroller`, som de dagliga kontrollerna. Första gången på en dator är `whisperVerifieradVersion` tom, så kontrollen körs då en gång.
+- **Knappen `Sök efter uppdateringar nu`** kontrollerar både appen och whisper. Statusrad 5 har knappen `Uppdatera` när en nyare version finns och `Kontrollera igen` efter underkänt.
+- **Varningsrutan `whisper fungerar inte efter uppdateringen.`** visas när utfallet blir underkänt efter att inte ha varit det, inte vid varje start; menyraden står kvar så länge.
+- **Felkoderna i provläge:** `whisperUppdateringMisslyckades` när `brew upgrade` inte blev av, och `upptagen` när uppdateringen valdes under arbete.
+- **Kedjeprovens låtsade whisper** är ett skal runt det riktiga `whisper-cli`, så att `hel` går att köra med reserven; (c), (d) och följande får ett eget låtsat prefix. I (f) jämförs texten med facits början, eftersom inspelningen är kort (som i `dodad`).
+- *Ägarens prov, väntar:* prov 1–3, och prov 4 när Homebrew har en nyare version.
