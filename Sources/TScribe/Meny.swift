@@ -6,6 +6,7 @@ import TScribeKarna
 /// Menystilen bygger om innehållet varje gång menyn öppnas.
 struct Meny: View {
     @ObservedObject var tillstand: Apptillstand
+    @ObservedObject var underhall: Underhall
 
     var body: some View {
         // Inspelningsdelen
@@ -55,6 +56,17 @@ struct Meny: View {
         }
         if tillstand.antalVantande > 0 {
             Button("Avbryt alla transkriberingar") { tillstand.avbrytAllaJobb() }
+        }
+
+        // Underhållsdelen (7.2): bara när det finns något att uppdatera eller en uppdatering körs.
+        if underhall.appUppdateras {
+            Divider()
+            Text("Uppdaterar TScribe – appen startar om när det är klart")
+        } else if let rad = Underhallsregler.appRad(tillganglig: underhall.appTillganglig?.datum,
+                                                    nagotPagar: underhall.nagotPagar) {
+            Divider()
+            Button(rad) { underhall.uppdateraApp() }
+                .disabled(underhall.nagotPagar)
         }
 
         // Den fasta delen

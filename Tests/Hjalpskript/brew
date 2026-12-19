@@ -1,0 +1,55 @@
+#!/bin/bash
+# Ett låtsat Homebrew för proven i 6.7 (14.2, 14.3). Ligger på <prefix>/bin/brew, precis som det
+# riktiga, och håller sitt tillstånd i filer i <prefix>/prov/:
+#   installerad      versionen som räknas som installerad (krävs)
+#   nasta            versionen som en uppgradering går till; saknas: inget nyare finns
+#   nasta-typ        hel (standard), utan-srt eller skal: vilken whisper-cli den nya versionen får
+#   gamla-bort       finns: den gamla versionen tas bort ur Cellar vid uppgraderingen
+#   upgrade-kod      avslutskod från upgrade (standard 0)
+#   upgrade-sov      sekunder som upgrade sover först
+#   outdated-kod     avslutskod från outdated; outdated-skrap: svara med skräp; outdated-sov: sov först
+#   last             finns: formeln är låst (pinned)
+# Varje anrop skrivs till <prefix>/prov/anrop.log.
+P="$(cd "$(dirname "$0")/.." && pwd)"
+S="$P/prov"
+MALL="$S/mallar"
+echo "$*" >> "$S/anrop.log"
+inst="$(cat "$S/installerad")"
+nasta="$(cat "$S/nasta" 2>/dev/null || true)"
+
+installera_cli() { # installera_cli <version> <typ>
+  mkdir -p "$P/Cellar/whisper.cpp/$1/bin"
+  cp "$MALL/whisper-$2" "$P/Cellar/whisper.cpp/$1/bin/whisper-cli"
+  chmod +x "$P/Cellar/whisper.cpp/$1/bin/whisper-cli"
+  mkdir -p "$P/bin"
+  ln -sfn "$P/Cellar/whisper.cpp/$1/bin/whisper-cli" "$P/bin/whisper-cli"
+}
+
+case "$1" in
+  outdated)
+    [ -f "$S/outdated-sov" ] && sleep "$(cat "$S/outdated-sov")"
+    [ -f "$S/outdated-skrap" ] && { echo "<html>inte json"; exit 0; }
+    [ -f "$S/outdated-kod" ] && { echo "Error: Failed to download https://formulae.brew.sh/api/formula.jws.json" >&2; exit "$(cat "$S/outdated-kod")"; }
+    if [ -n "$nasta" ]; then
+      pin=false; [ -f "$S/last" ] && pin=true
+      printf '{\n  "formulae": [\n    {\n      "name": "whisper.cpp",\n      "installed_versions": ["%s"],\n      "current_version": "%s",\n      "pinned": %s,\n      "pinned_version": null\n    }\n  ],\n  "casks": []\n}\n' "$inst" "$nasta" "$pin"
+    else
+      printf '{\n  "formulae": [],\n  "casks": []\n}\n'
+    fi ;;
+  list)
+    echo "whisper.cpp $inst" ;;
+  upgrade)
+    [ -f "$S/upgrade-sov" ] && sleep "$(cat "$S/upgrade-sov")"
+    kod="$(cat "$S/upgrade-kod" 2>/dev/null || echo 0)"
+    [ "$kod" != 0 ] && { echo "Error: whisper.cpp kunde inte uppgraderas" >&2; exit "$kod"; }
+    [ -z "$nasta" ] && { echo "Warning: whisper.cpp $inst already installed"; exit 0; }
+    echo "==> Upgrading whisper.cpp $inst -> $nasta"
+    installera_cli "$nasta" "$(cat "$S/nasta-typ" 2>/dev/null || echo hel)"
+    [ -f "$S/gamla-bort" ] && rm -rf "$P/Cellar/whisper.cpp/$inst"
+    echo "$nasta" > "$S/installerad"; rm -f "$S/nasta" ;;
+  cleanup)
+    for d in "$P/Cellar/whisper.cpp"/*; do [ "$(basename "$d")" = "$inst" ] || rm -rf "$d"; done ;;
+  prov-installera) # prov-installera <version> <typ>: provets start, inte ett riktigt brew-kommando
+    echo "$2" > "$S/installerad"; installera_cli "$2" "$3" ;;
+  *) echo "Okänt kommando: $*" >&2; exit 1 ;;
+esac

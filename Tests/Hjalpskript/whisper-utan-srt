@@ -1,0 +1,5 @@
+#!/bin/bash
+# Låtsad whisper-cli vars hjälptext saknar --output-srt, och som inte känner till -osrt.
+[ "$1" = --help ] && { grep -v -- "--output-srt" "@HJALP@" >&2; exit 0; }
+for a in "$@"; do [ "$a" = -osrt ] && { echo "error: unknown argument: -osrt" >&2; cat "@HJALP@" >&2; exit 0; }; done
+exit 0

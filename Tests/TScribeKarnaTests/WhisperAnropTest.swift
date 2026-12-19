@@ -56,6 +56,11 @@ import Testing
         d.set("/x/egen", forKey: "whisperSokvag")
         #expect(WhisperAnrop.hittaProgram(installningar: d, finns: { _ in true })?.path == "/x/egen")
         #expect(WhisperAnrop.hittaProgram(installningar: d, finns: { _ in false }) == nil)
+        // Utan de fasta platserna (provläge, steg 15) räknas bara inställningarna.
+        #expect(WhisperAnrop.hittaProgram(sokvag: "/finns/inte", reserv: nil, fastaPlatser: false,
+                                          finns: { $0.hasPrefix("/opt/homebrew") }) == nil)
+        #expect(WhisperAnrop.hittaProgram(sokvag: "/finns/inte", reserv: nil,
+                                          finns: { $0.hasPrefix("/opt/homebrew") })?.path == "/opt/homebrew/bin/whisper-cli")
     }
 
     @Test func textjamforelse() {

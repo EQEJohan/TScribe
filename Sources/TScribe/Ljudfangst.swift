@@ -13,12 +13,15 @@ protocol Ljudfangst: AnyObject {
 enum Fangstfel: Error {
     case appenArInteIgang
     case behorighetSaknas
+    /// Inte fångstens eget fel, men det stoppar starten på samma sätt (avsnitt 11).
+    case diskNastanFull
 
     /// Koden i tillståndsfilen (14.3).
     var kod: String {
         switch self {
         case .appenArInteIgang: "appenArInteIgang"
         case .behorighetSaknas: "behorighetSaknas"
+        case .diskNastanFull: "diskNastanFull"
         }
     }
 }

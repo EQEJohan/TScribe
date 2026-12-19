@@ -815,6 +815,8 @@ Den gör detta, och hoppar över det som redan är gjort:
 
 Att raden går igenom på en ny Mac är **att verifiera på Macen** (steg 20); den är bara syntaxkontrollerad med `bash -n`.
 
+*Utfall på ägarens utvecklingsdator, steg 17:* punkt 6 behövde ingen inloggning. `git ls-remote origin` fungerade redan, eftersom git:s inloggningshjälp är `osxkeychain` med en sparad inloggning; `gh` användes inte.
+
 **`skript/installera.sh`** körs från den kodmapp det ligger i. Varje punkt kontrollerar först och gör något bara om det behövs:
 
 | Nr | Kontrollerar | Gör om det saknas | Frågar ägaren efter |
@@ -906,6 +908,7 @@ Frågan är ställd till ägaren. Tills svaret kommer gäller det första altern
 - Miljö: `GIT_TERMINAL_PROMPT=0`, så att `git` aldrig väntar på ett lösenord som ingen kan skriva in, och samma `PATH` som i 6.7.
 - **När:** tillsammans med whisper-kontrollen (6.7): 15 sekunder efter start, därefter en gång om dygnet, i bakgrunden, aldrig medan en inspelning pågår eller kön inte är tom. Tidsgräns 60 sekunder.
 - **Fel syns inte.** Inget nätverk, ingen inloggning, ingen kodmapp: en rad i `tscribe.log`, `appKontrollFel` sätts, och statusraden i inställningsfönstret (9.4) säger vad som är fel. Ingen ruta och ingen notis. Att skilja ”inte inloggad” från ”inget nätverk” görs på felutskriften från `git` **(att verifiera på Macen)**; går det inte att skilja dem visas den allmänna texten.
+- *Utfall i steg 18:* utan nätverk (`https_proxy=http://127.0.0.1:9`) skriver `git fetch` `fatal: unable to access '…': Failed to connect to 127.0.0.1 port 9 after 0 ms: Couldn't connect to server` och ger avslutskod 128. Utan inloggning skriver git, med `GIT_TERMINAL_PROMPT=0`, `could not read Username … terminal prompts disabled` (och för ett privat förråd som inte syns: `Repository not found`). De två felen går alltså att skilja på texten; `Appkontroll.tolkaFel` gör det.
 - Ingen kontroll görs om `TScribeEgnaAndringar` är sant (utvecklingsdatorn mitt i ett arbete) eller om `kontrolleraUppdateringar` är falskt.
 - `/usr/bin/git` finns på varje dator som har byggt appen, eftersom kommandoradsverktygen krävs för bygget.
 
@@ -933,7 +936,7 @@ Det som ändras i `bygg.sh` jämfört med 10.3: stämplingen i 10.7 (steg 17), o
 
 Appen får skriptets avslutskod bara när bytet *inte* blev av; annars är appen redan avslutad. Koderna 3–6 och övriga översätts till texterna i avsnitt 11.
 
-Att skriptet lever vidare när appen som startade det avslutas, och att `codesign` får använda nyckeln utan ny fråga när det startas från appen och inte från Terminal, är **att verifiera på Macen** (steg 18).
+Att skriptet lever vidare när appen som startade det avslutas, och att `codesign` får använda nyckeln utan ny fråga när det startas från appen och inte från Terminal, är **att verifiera på Macen** (steg 18). *Utfall i steg 18:* båda stämmer. I `sjalvuppdatering` levde skriptet vidare efter att appen avslutats, bytte appen och startade den nya; `codesign` frågade inte, och signeringskravet var detsamma efteråt.
 
 ### 10.10 Behörigheten: en gång per dator, och den överlever uppdateringar
 
@@ -1755,3 +1758,37 @@ Macen: macOS 26.5 (25F71), arm64, bara kommandoradsverktygen (`/Library/Develope
   - Kontrollen av flaggorna i steg 19 bör ta med `--max-context`.
   - Ett kedjeprov med lång inspelning läggs inte till: slingan går inte att framkalla med syntetiskt tal på beställning, och skyddet är argumentet, som provas i `WhisperAnropTest`.
 - *Ägarens prov, väntar:* två inspelningar efter varandra (menyraden `I kö: 1 inspelning`, ikonen), två notiser som var och en öppnar sin text, och frågan i 7.4 vid Avsluta. Ägaren tar dem i ett svep när alla steg är byggda.
+
+### Steg 15 (2026-12-19)
+
+- **Diskutrymmet** prövas som rena funktioner i `Diskutrymme` (kärnan): minst 1 GB för att starta, under 200 MB stoppas inspelningen, kontroll var 30:e sekund räknat i appens sekundklocka. Utrymmet läses på den volym där `Transkriberingar` ligger (eller närmaste mapp som finns).
+- **Ett skrivfel i `AVAssetWriter`** under inspelningen räknas som full disk och ger samma stopp och notis.
+- **Felkoden `diskNastanFull`** i tillståndsfilen när starten stoppas av disken; den läggs till listan i 14.3.
+- **Strömmen stoppas av systemet:** finns appen kvar bland de körande programmen blir notisens text `Inspelningen avbröts. Ljudet fram till dess är sparat.` (sista raden i avsnitt 11), annars `<app> avslutades. …`. Så skiljs en Mac som somnat från en webbläsare som avslutats, utan att något mer behöver upptäckas.
+- **Provlägets inställningar** för felen, i `<rot>/installningar.plist`: `provLedigtUtrymme` (byte, läses om vid varje kontroll) låtsar en full disk, och `whisperUtanFastaPlatser` = `1` gör att bara `whisperSokvag` och `whisperReserv` räknas, så att `whisperSaknas` går att framkalla. Appen läser nu `whisperSokvag` och `whisperReserv` via inställningarna, så att de i provläge ligger under `--rot`; tidigare lästes de alltid ur appens vanliga inställningar.
+- **`kedjeprov.sh fel`** prövar, utöver de två fallen i 14.4, `whisperSaknas`, disken vid start och disken under inspelning. **`kedjeprov.sh spelare-dodad`** är spelaren som dödas under inspelning. `modell-saknas` är ett annat namn på det befintliga fallet `modell`.
+- **Varningsrutan för andra startfel** (mappen eller filen kunde inte skapas) visas inte; inget fel i avsnitt 11 beskriver det, och orsaken står i loggen.
+- *Utfall, spelaren dödas (2.4):* strömmen stoppas inte; tystnadsvakten slår till efter 20 sekunder. När en app försvinner utan att avslutas på vanligt sätt märker ScreenCaptureKit det alltså inte. Fallet `fel` går igenom med alla fem delarna.
+- *Ägarens prov, väntar:* de tre proven med varningsrutorna i steg 15.
+
+### Steg 17 (2026-12-19)
+
+- **`installera.sh`** följer tabellen i 10.6. En punkt som bara kontrollerar (1, 2) skriver `finns` när kontrollen går igenom. I punkt 7 betyder `finns` att ingen kod hämtas (egna ändringar eller annan gren än `main`). `--torrkorning` skriver alltid tio rader och avslutar med 0, också om punkt 2 eller 4 skulle ha stannat.
+- **`bygg.sh --forsiktigt`** är byggt redan här (10.9 punkt 4–6), eftersom punkt 9 anropar det: kontrollen av `upptagen` strax före bytet och bytet via `TScribe.app.ny`. Utan flaggan gör `bygg.sh` som förut. Spelarappen byts först efter kontrollen, så att ingenting i `/Applications` rörs när appen är upptagen.
+- **Stämplarna** skrivs med PlistBuddy på den byggda appens Info.plist, före signeringen. `TScribeEgnaAndringar` är ett sant/falskt-värde.
+- **`Appversion`** läser stämplarna och ger `version från 12 dec 2026 (a1b2c3d)`; saknas de står `okänd version`. Statusrad 6 visar versionen och, när kodmappen hade egna ändringar, tillägget i 9.4. Kontrollen mot kodförrådet kommer i steg 18.
+- **Filen `upptagen`** skrivs och tas bort på samma ställe som Macen hålls vaken: när en inspelning startar, när kön ändras och när en inspelning slutar. Den tas också bort vid avslut. En fil med ett process-id som inte lever räknas som ledig, både i `Upptagenmarkering` och i skripten. I provläge ligger den under `--rot`.
+- **`AppversionTest`** prövar i det här steget bara stämplarna och texten; kontrollen i 10.8 kommer i steg 18.
+- **`kedjeprov.sh installera-igen`** kör det riktiga skriptet två gånger på den här datorn och sedan en tredje gång under en inspelning, med `TSCRIBE_UPPTAGEN` pekande på provlägets fil. Det ingår i den vanliga listan.
+- *Ägarens prov, väntar:* läsa README som vid den andra datorn, och se versionen i inställningsfönstret.
+
+### Steg 18 (2026-12-19)
+
+- **Steg 15–18 är incheckade i en och samma incheckning.** Kedjeprovet för steg 15 kördes medan koden för steg 17 och 18 redan låg i samma filer (`Apptillstand.swift`, `kedjeprov.sh`), och fallet `ombyggd` byggde då in den; stegen gick inte att skilja åt i efterhand. Alla prov för steg 15–18 kördes på den gemensamma koden innan den checkades in.
+- **`Underhall`** är en egen klass i appen, som menyn och inställningsfönstret läser. Den äger kontrollen av appens version, uppdateringen från menyn och texterna till statusrad 6; whisper läggs till i steg 19.
+- **Tidpunkten för ett misslyckat försök** sparas i den extra inställningen `appKontrollMisslyckadSenast`, så att statusraden kan säga `Senaste försöket misslyckades …` också efter en omstart. Tider sparas som ISO 8601-text.
+- **`Korning`** i kärnan kör ett program med tidsgräns, utan inmatning och med miljön i 6.7 (`PATH`, `GIT_TERMINAL_PROMPT=0`, `HOMEBREW_NO_ENV_HINTS=1`). Både kontrollen mot kodförrådet och anropen till Homebrew går genom den.
+- **Felkoderna i provläge** när appens uppdatering inte blev av: `uppdateringUppskjuten` (avslutskod 3) och `appUppdateringMisslyckades` (övriga). Uppdateringen vald under arbete ger `upptagen`.
+- **Notisen `TScribe är uppdaterad`** skickas också i provläge (den loggas då bara), eftersom `senastKordCommit` läses ur provlägets inställningar.
+- **`pkill` och `pgrep` med `-a`** i `bygg.sh`. Utan flaggan hoppar de på macOS över sina egna förfäder, och när skriptet startas från appen är appen en förfader: den avslutades aldrig, bytet gjordes ändå, och `open` aktiverade bara den gamla processen. Hittat av `sjalvuppdatering`, steg 6.
+- **`kedjeprov.sh sjalvuppdatering`** följer 14.3. Klonen får bara det som är incheckat, så provet kräver att arbetet är incheckat; det körs därför efter den lokala incheckningen och före push.

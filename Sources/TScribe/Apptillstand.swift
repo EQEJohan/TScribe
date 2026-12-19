@@ -41,6 +41,10 @@ final class Apptillstand: ObservableObject {
     let notiser: Notiser
     /// Bolagen och deras ordlistor (6.4); i provläge `<rot>/ordlistor.json`.
     let register: Bolagsregister
+    /// Filen `upptagen` (9.2): finns så länge en inspelning pågår eller kön inte är tom.
+    let upptagen: Upptagenmarkering
+    /// Kontrollen och uppdateringen av appen (och i steg 19 av whisper).
+    private(set) var underhall: Underhall!
     /// Det språk som är valt i menyn (6.5).
     @Published private(set) var sprak: String
     /// Den app som är vald i inställningarna (9.4).
@@ -53,6 +57,7 @@ final class Apptillstand: ObservableObject {
         Installningar.provfil = provlage?.rot.appendingPathComponent("installningar.plist")
         notiser = Notiser(provlage: provlage != nil)
         senastKlar = Installningar.senasteTranskript
+        upptagen = Upptagenmarkering(fil: provlage.map { $0.rot.appendingPathComponent("upptagen") } ?? Upptagenmarkering.standardfil)
         register = Bolagsregister(fil: provlage.map { $0.rot.appendingPathComponent("ordlistor.json") } ?? Bolagsregister.standardfil)
         sprak = Installningar.sprak
         paketID = Installningar.fangstPaketID
@@ -77,6 +82,11 @@ final class Apptillstand: ObservableObject {
         if avbrutna.contains(where: { FileManager.default.fileExists(atPath: $0.appendingPathComponent(Inspelningsmapp.inspelning).path) }) {
             notiser.avbrutenVidStart()
         }
+        underhall = Underhall(provlage: provlage != nil, kontroller: CommandLine.arguments.contains("--kontroller"),
+                              notiser: notiser, upptagenfil: upptagen.fil,
+                              arbetar: { [unowned self] in self.spelarIn || !self.ko.arTom })
+        underhall.vidAndring = { [unowned self] in skrivTillstand() }
+        underhall.vidFel = { [unowned self] kod in senasteFel = kod; skrivTillstand() }
         skrivTillstand()
         // Modellen saknas vid start (avsnitt 8): notisen hör ihop med menyraden Hämta språkmodellen.
         let modell = Modell.forSprak(Installningar.sprak)
@@ -115,6 +125,11 @@ final class Apptillstand: ObservableObject {
                 misslyckades(Fangstfel.behorighetSaknas, paketID: paketID); return
             }
         }
+        // Disken (avsnitt 11): minst 1 GB ledigt för att spela in och transkribera.
+        if let ledigt = Installningar.ledigtUtrymme(vid: transkriberingar), !Diskutrymme.rackerForStart(ledigt: ledigt) {
+            Logg.skriv("För lite ledigt utrymme för att spela in: \(ledigt) byte")
+            misslyckades(Fangstfel.diskNastanFull, paketID: paketID); return
+        }
         inspelning = .startar
         let start = Date()
         let mapp: URL
@@ -151,8 +166,9 @@ final class Apptillstand: ObservableObject {
         vakenhet.borja()
         vakenhet.hallSkarmenTand(true)
         inspelning = .spelarIn(mapp: mapp, start: start)
+        uppdateraVakenhet()
         timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.tick &+= 1 }
+            Task { @MainActor in self?.sekund() }
         }
         Logg.skriv("Spelar in till \(mapp.path)")
         skrivTillstand()
@@ -348,7 +364,7 @@ final class Apptillstand: ObservableObject {
         }
         if jobbAvbrutet { try? FileManager.default.removeItem(at: wav); return .avbruten }
 
-        guard let program = WhisperAnrop.hittaProgram() else {
+        guard let program = Installningar.whisperProgram() else {
             try? FileManager.default.removeItem(at: wav)
             Logg.skriv("whisper-cli saknas")
             senasteFel = "whisperSaknas"
@@ -417,6 +433,7 @@ final class Apptillstand: ObservableObject {
         let mapp = ko.pagaende?.mapp
         ko.avbrytAlla()
         if let mapp { try? FileManager.default.removeItem(at: mapp.appendingPathComponent(Inspelningsmapp.ljud16k)) }
+        upptagen.satt(false)
     }
 
     /// Kön anropar detta för att avbryta det jobb som körs.
@@ -428,7 +445,9 @@ final class Apptillstand: ObservableObject {
 
     /// Macen hålls vaken så länge en inspelning pågår eller kön inte är tom (avsnitt 4, 7.2).
     private func uppdateraVakenhet() {
-        if spelarIn || !ko.arTom { vakenhet.borja() } else { vakenhet.slappa() }
+        let arbetar = spelarIn || !ko.arTom
+        if arbetar { vakenhet.borja() } else { vakenhet.slappa() }
+        upptagen.satt(arbetar)
     }
 
     /// Lägger ett jobb sist i kön.
@@ -563,20 +582,47 @@ final class Apptillstand: ObservableObject {
         d.visa()
     }
 
-    /// Strömmen stoppades av systemet, till exempel när den inspelade appen avslutades (11).
+    /// Varje sekund under inspelningen: menyns klocka, och var 30:e sekund disken (avsnitt 11).
+    private func sekund() {
+        tick &+= 1
+        guard case .spelarIn = inspelning else { return }
+        if let fel = skrivare?.fel {
+            Logg.skriv("Filen kunde inte skrivas: \(fel)")
+            Task { await systemstopp(orsak: "Disken är full. Ljudet fram till dess är sparat.", stoppaStrommen: true) }
+            return
+        }
+        guard tick % Diskutrymme.kontrollintervall == 0,
+              let ledigt = Installningar.ledigtUtrymme(vid: transkriberingar), Diskutrymme.masteStoppa(ledigt: ledigt)
+        else { return }
+        Logg.skriv("Disken är nästan full under inspelningen: \(ledigt) byte ledigt; inspelningen stoppas")
+        Task { await systemstopp(orsak: "Disken är full. Ljudet fram till dess är sparat.", stoppaStrommen: true) }
+    }
+
+    /// Strömmen stoppades av systemet (11). Är appen borta avslutades den; är den kvar avbröts strömmen
+    /// av något annat, till exempel att Macen somnade.
     private func avbruten(_ fel: Error?) async {
-        guard case let .spelarIn(mapp, start) = inspelning else { return }
         let app = Appnamn.namn(fangstPaketID)
+        let igang = !NSRunningApplication.runningApplications(withBundleIdentifier: fangstPaketID).isEmpty
+        await systemstopp(orsak: igang ? "Inspelningen avbröts. Ljudet fram till dess är sparat."
+                                       : "\(app) avslutades. Ljudet fram till dess är sparat.",
+                          stoppaStrommen: false)
+    }
+
+    /// Avslutar inspelningen utan dialog; mappen hamnar bland de avbrutna, och kön påverkas inte (11).
+    private func systemstopp(orsak: String, stoppaStrommen: Bool) async {
+        guard case let .spelarIn(mapp, start) = inspelning else { return }
         stoppdialog?.stang()
         stoppdialog = nil
         inspelning = .stoppar
+        if stoppaStrommen { await fangst.stoppa() }
         await stangFil(mapp)
         let slutmapp = await efterStopp(mapp: mapp, start: start, namn: nil)
         inspelning = .vilar
         uppdateraVakenhet()
         sokAvbrutna()
         skrivTillstand()
-        notiser.inspelningenStoppades(mapp: slutmapp, orsak: "\(app) avslutades. Ljudet fram till dess är sparat.")
+        Logg.skriv("Inspelningen stoppades: \(orsak)")
+        notiser.inspelningenStoppades(mapp: slutmapp, orsak: orsak)
     }
 
     private func stangFil(_ mapp: URL) async {
@@ -641,8 +687,15 @@ final class Apptillstand: ObservableObject {
                let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture") {
                 NSWorkspace.shared.open(url)
             }
+        case .diskNastanFull:
+            ruta.messageText = "Disken är nästan full."
+            ruta.informativeText = "Det behövs minst 1 GB ledigt för att spela in och transkribera."
+            ruta.addButton(withTitle: "OK")
+            NSApp.activate(ignoringOtherApps: true)
+            ruta.runModal()
         case nil:
-            break   // Andra fel visas i steg 15.
+            // Mappen eller filen kunde inte skapas: inget fel i avsnitt 11 täcker det; loggen har orsaken.
+            break
         }
     }
 
@@ -677,6 +730,12 @@ final class Apptillstand: ObservableObject {
         case "avbryt":
             if k.parametrar["alla"] == "1" { avbrytAllaJobb() }
             else if !ko.arTom { avbrytJobb() } else { avbrytHamtning() }
+        case "kontrollera":
+            if k.parametrar["vad"] == "app" { Task { await underhall.kontrolleraApp() } }
+            else { Logg.skriv("kontrollera: okänt vad=\(k.parametrar["vad"] ?? "")") }
+        case "uppdatera-app":
+            senasteFel = nil
+            underhall.uppdateraApp()
         case "avsluta":
             NSApp.terminate(nil)
         default:
@@ -710,6 +769,10 @@ final class Apptillstand: ObservableObject {
             return Provlage.Kopost(mapp: j.mapp.path, steg: steg)
         }
         t.klara = klara.map(\.path)
+        if let u = underhall {
+            t.app = Provlage.Appfalt(commit: u.version.commit, tillganglig: u.appTillganglig?.commit,
+                                     steg: u.appUppdateras ? "uppdaterar" : nil)
+        }
         provlage.skriv(t)
     }
 
@@ -743,6 +806,24 @@ enum Installningar {
             UserDefaults.standard.set(varde, forKey: nyckel)
         }
     }
+
+    /// whisper-cli enligt 6.1. I provläge kan `whisperUtanFastaPlatser` = `1` stänga av de fasta platserna,
+    /// så att felet whisperSaknas går att framkalla (steg 15).
+    static func whisperProgram() -> URL? {
+        WhisperAnrop.hittaProgram(sokvag: strang("whisperSokvag"), reserv: strang("whisperReserv"),
+                                  fastaPlatser: !(provfil != nil && strang("whisperUtanFastaPlatser") == "1"))
+    }
+
+    /// Ledigt diskutrymme där inspelningarna hamnar. I provläge kan `provLedigtUtrymme` (byte, som text)
+    /// låtsas att disken är full (steg 15); värdet läses om vid varje kontroll.
+    static func ledigtUtrymme(vid url: URL) -> Int64? {
+        if provfil != nil, let s = strang("provLedigtUtrymme"), let v = Int64(s) { return v }
+        return Diskutrymme.ledigt(vid: url)
+    }
+
+    /// En tidpunkt sparad som ISO 8601-text.
+    static func datum(_ nyckel: String) -> Date? { strang(nyckel).flatMap { ISO8601DateFormatter().date(from: $0) } }
+    static func iso(_ d: Date) -> String { ISO8601DateFormatter().string(from: d) }
 
     static var fangstPaketID: String { strang("fangstPaketID") ?? "com.apple.Safari" }
     static var sprak: String { strang("sprak") ?? "sv" }

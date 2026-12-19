@@ -21,6 +21,18 @@ struct Provlage {
 
     struct Kopost: Encodable { let mapp: String; let steg: String }
 
+    /// Fältet `app` (steg 18).
+    struct Appfalt: Encodable {
+        let commit: String?
+        let tillganglig: String?
+        let steg: String?
+        func encode(to e: Encoder) throws {
+            var c = e.container(keyedBy: N.self)
+            try c.encode(commit, forKey: .commit); try c.encode(tillganglig, forKey: .tillganglig); try c.encode(steg, forKey: .steg)
+        }
+        enum N: String, CodingKey { case commit, tillganglig, steg }
+    }
+
     struct Tillstand: Encodable {
         var tillstand: String
         var mapp: String?
@@ -30,6 +42,7 @@ struct Provlage {
         var tyst = false
         var ko: [Kopost] = []
         var klara: [String] = []
+        var app: Appfalt?
 
         func encode(to e: Encoder) throws {
             var c = e.container(keyedBy: Nyckel.self)
@@ -41,8 +54,9 @@ struct Provlage {
             try c.encode(tyst, forKey: .tyst)
             try c.encode(ko, forKey: .ko)
             try c.encode(klara, forKey: .klara)
+            try c.encode(app, forKey: .app)
         }
-        enum Nyckel: String, CodingKey { case tillstand, mapp, fel, senastKlar, avbrutna, tyst, ko, klara }
+        enum Nyckel: String, CodingKey { case tillstand, mapp, fel, senastKlar, avbrutna, tyst, ko, klara, app }
     }
 
     func skriv(_ t: Tillstand) {

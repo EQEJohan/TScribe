@@ -1,0 +1,5 @@
+#!/bin/bash
+# Låtsad whisper-cli med hela hjälptexten; en körning skriver ett kort transkript.
+[ "$1" = --help ] && { cat "@HJALP@" >&2; exit 0; }
+of=""; while [ $# -gt 0 ]; do [ "$1" = -of ] && of="$2"; shift; done
+echo "Detta är ett prov." > "$of.txt"; printf '1\n00:00:00,000 --> 00:00:02,000\nDetta är ett prov.\n' > "$of.srt"

@@ -1,0 +1,3 @@
+#!/bin/bash
+# Ett skal runt den riktiga whisper-cli.
+exec /opt/homebrew/bin/whisper-cli "$@"

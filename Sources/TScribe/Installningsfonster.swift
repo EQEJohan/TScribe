@@ -6,6 +6,7 @@ import TScribeKarna
 /// `Sök efter uppdateringar nu`, kommer med uppdateringarna i steg 17–20.
 struct Installningsfonster: View {
     @ObservedObject var tillstand: Apptillstand
+    @ObservedObject var underhall: Underhall
     @State private var valtBolag: String?
     @State private var ordlista = ""
     @State private var fragaTaBort = false
@@ -104,7 +105,7 @@ struct Installningsfonster: View {
             VStack(alignment: .leading, spacing: 8) {
                 modellrad(.svenska, "Svenska (KB-Whisper large)")
                 modellrad(.engelska, "Engelska (Whisper large-v3)")
-                if let w = WhisperAnrop.hittaProgram() {
+                if let w = Installningar.whisperProgram() {
                     Text("whisper-cli: \(w.path)")
                 } else {
                     Text("whisper-cli saknas. Installera med: brew install whisper-cpp")
@@ -119,6 +120,19 @@ struct Installningsfonster: View {
                         }
                     }
                 }
+                // Statusrad 6 (9.4).
+                HStack {
+                    Text(underhall.statusrad())
+                    if underhall.appTillganglig != nil && !underhall.version.egnaAndringar {
+                        Spacer()
+                        Button("Uppdatera") { underhall.uppdateraApp() }
+                            .disabled(underhall.nagotPagar)
+                    }
+                }
+                Button("Sök efter uppdateringar nu") {
+                    Task { await underhall.kontrolleraApp() }
+                }
+                .disabled(underhall.nagotPagar || underhall.kontrollerar)
             }
         }
     }

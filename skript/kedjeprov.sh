@@ -484,8 +484,226 @@ fall_dodad() {
   rm -rf "$rot"
 }
 
+# Inställningar under --rot (14.3); appen läser filen på nytt vid varje användning.
+satt_installning() { # satt_installning <rot> <nyckel> <värde>
+  local f="$1/installningar.plist"
+  [ -f "$f" ] || plutil -create xml1 "$f"
+  plutil -remove "$2" "$f" 2>/dev/null; plutil -insert "$2" -string "$3" "$f"
+}
+loggen_efter() { tail -n +$(($1 + 1)) "$HOME/Library/Logs/TScribe/tscribe.log"; }
+loggrader() { wc -l < "$HOME/Library/Logs/TScribe/tscribe.log" 2>/dev/null || echo 0; }
+
+# Felfallen i avsnitt 11 som går att framkalla i provläge (steg 15).
+fall_fel() {
+  local rot klipp idag mapp l antal fore=$UNDERKANDA
+  rot="$(mktemp -d /tmp/tscribe-prov.XXXXXX)"
+  klipp="$(skapa_klipp "$rot" sv-a Alva)"
+  idag="$rot/Transkriberingar/$(date +%Y-%m-%d)"
+  printf '#!/bin/sh\nexit 1\n' > "$rot/whisper-fel"; chmod +x "$rot/whisper-fel"
+  if ! starta_app "$rot"; then underkant fel "appen nådde inte redo i provläge"; return; fi
+
+  # 1. Appen är inte igång.
+  open "tscribe://spela-in?paket=se.eqe.finns-inte"
+  vanta_pa "$rot" fel 15
+  [ "$(falt "$rot" fel)" = "appenArInteIgang" ] || underkant "fel (appen är inte igång)" "felkoden är $(falt "$rot" fel)"
+
+  # 2. whisper-cli misslyckas: ljud.m4a ligger kvar, ljud-16k.wav tas bort.
+  satt_installning "$rot" whisperSokvag "$rot/whisper-fel"
+  spela_in_kort "$rot" "$klipp" "tscribe://stoppa?namn=Misslyckad" || underkant "fel (whisper misslyckas)" "inspelningen startade inte"
+  vanta_pa "$rot" fel 60
+  mapp="${idag}_Misslyckad"
+  [ "$(falt "$rot" fel)" = "whisperMisslyckades" ] || underkant "fel (whisper misslyckas)" "felkoden är $(falt "$rot" fel)"
+  [ "$(ls "$mapp" 2>/dev/null | tr '\n' ' ')" = "ljud.m4a " ] || underkant "fel (whisper misslyckas)" "mappen innehåller: $(ls "$mapp" 2>/dev/null | tr '\n' ' ')"
+
+  # 3. whisper-cli saknas helt.
+  satt_installning "$rot" whisperSokvag "$rot/finns-inte"
+  satt_installning "$rot" whisperUtanFastaPlatser 1
+  spela_in_kort "$rot" "$klipp" "tscribe://stoppa?namn=Saknas" || underkant "fel (whisper saknas)" "inspelningen startade inte"
+  vanta_pa "$rot" fel 60
+  mapp="${idag}_Saknas"
+  [ "$(falt "$rot" fel)" = "whisperSaknas" ] || underkant "fel (whisper saknas)" "felkoden är $(falt "$rot" fel)"
+  [ "$(ls "$mapp" 2>/dev/null | tr '\n' ' ')" = "ljud.m4a " ] || underkant "fel (whisper saknas)" "mappen innehåller: $(ls "$mapp" 2>/dev/null | tr '\n' ' ')"
+  plutil -remove whisperSokvag "$rot/installningar.plist"; plutil -remove whisperUtanFastaPlatser "$rot/installningar.plist"
+
+  # 4. Disken är nästan full vid start: ingen inspelning, ingen ny mapp.
+  antal="$(ls "$rot/Transkriberingar" | wc -l)"
+  satt_installning "$rot" provLedigtUtrymme 999999999
+  open "tscribe://spela-in?paket=$SPELARE_ID"
+  vanta_pa "$rot" fel 15
+  [ "$(falt "$rot" fel)" = "diskNastanFull" ] || underkant "fel (disken vid start)" "felkoden är $(falt "$rot" fel)"
+  [ "$(ls "$rot/Transkriberingar" | wc -l)" = "$antal" ] || underkant "fel (disken vid start)" "en mapp skapades ändå"
+  satt_installning "$rot" provLedigtUtrymme 1000000000
+
+  # 5. Disken blir full under inspelning: inspelningen stoppas inom 30 sekunder och ljudet är sparat.
+  l="$(loggrader)"
+  starta_spelare "$klipp"
+  open "tscribe://spela-in?paket=$SPELARE_ID"
+  if vanta_pa_nagot "$rot" "spelarIn" 15; then
+    sleep 3
+    satt_installning "$rot" provLedigtUtrymme 199999999
+    if vanta_pa "$rot" redo 40; then
+      mapp="$(ls -d "$idag"_* 2>/dev/null | grep -v "_Misslyckad\|_Saknas" | tail -1)"
+      [ -n "$mapp" ] && [ -f "$mapp/ljud.m4a" ] || underkant "fel (disken under inspelning)" "ljud.m4a saknas: $(ls "$rot/Transkriberingar" | tr '\n' ' ')"
+      loggen_efter "$l" | grep -q "Notis begärd: Inspelningen stoppades / Disken är full. Ljudet fram till dess är sparat." \
+        || underkant "fel (disken under inspelning)" "ingen notis om full disk"
+      falt "$rot" avbrutna | grep -q "$(basename "$mapp")" || plutil -p "$rot/tillstand.json" | grep -q "$(basename "$mapp")" \
+        || underkant "fel (disken under inspelning)" "mappen står inte bland de avbrutna"
+    else
+      underkant "fel (disken under inspelning)" "inspelningen stoppades inte (tillstånd $(falt "$rot" tillstand))"
+    fi
+  else
+    underkant "fel (disken under inspelning)" "inspelningen startade inte"
+  fi
+  pkill -x TScribeSpelare
+  avsluta_app
+  if [ $UNDERKANDA -eq $fore ]; then godkant fel; rm -rf "$rot"; fi
+}
+
+# Spelaren dödas under inspelning (steg 15, 2.4): strömmen stoppas, eller tystnadsvakten slår till.
+fall_spelare_dodad() {
+  local rot klipp l utfall
+  rot="$(mktemp -d /tmp/tscribe-prov.XXXXXX)"
+  klipp="$(skapa_klipp "$rot" sv-a Alva)"
+  if ! starta_app "$rot"; then underkant spelare-dodad "appen nådde inte redo i provläge"; return; fi
+  l="$(loggrader)"
+  starta_spelare "$klipp"
+  open "tscribe://spela-in?paket=$SPELARE_ID"
+  if ! vanta_pa "$rot" spelarIn 15; then underkant spelare-dodad "inspelningen startade inte"; pkill -x TScribeSpelare; avsluta_app; return; fi
+  sleep 5
+  pkill -9 -x TScribeSpelare
+  utfall=""
+  for _ in $(seq 1 60); do
+    [ "$(falt "$rot" tillstand)" = "redo" ] && { utfall="strömmen stoppades"; break; }
+    [ "$(falt "$rot" tyst)" = "true" ] && { utfall="tystnadsvakten slog till"; break; }
+    sleep 0.5
+  done
+  if [ -z "$utfall" ]; then underkant spelare-dodad "varken stopp eller tystnad inom 30 sekunder"; avsluta_app; return; fi
+  echo "  spelare-dodad: $utfall"
+  if [ "$utfall" = "strömmen stoppades" ]; then
+    if ! loggen_efter "$l" | grep -q "Notis begärd: Inspelningen stoppades / TScribeSpelare avslutades. Ljudet fram till dess är sparat."; then
+      underkant spelare-dodad "ingen notis om att spelaren avslutades"; avsluta_app; return
+    fi
+    if ! ls "$rot"/Transkriberingar/*/ljud.m4a >/dev/null 2>&1; then underkant spelare-dodad "ingen ljud.m4a sparades"; avsluta_app; return; fi
+  else
+    open "tscribe://stoppa?namn=Dodad"; vanta_pa "$rot" redo 120
+  fi
+  avsluta_app
+  godkant spelare-dodad
+  rm -rf "$rot"
+}
+
+# Installationskommandot körs igen (steg 17, 10.6): inget av det som ska vara orört ändras, och en
+# körning medan appen spelar in stannar med avslutskod 3 utan att röra appen.
+fall_installera_igen() {
+  local rot klipp krav certs sum lista pid kod mapp i
+  krav="$(codesign -d -r- /Applications/TScribe.app 2>&1 | grep designated)"
+  certs="$(security find-identity -p codesigning | grep -c '"TScribe Signering"')"
+  sum="$(shasum "$HOME/Library/Application Support/TScribe/ordlistor.json" "$HOME/Library/Preferences/se.eqe.tscribe.plist" 2>/dev/null)"
+  lista="$(ls -R "$HOME/Transkriberingar" 2>/dev/null)"
+  for i in 1 2; do
+    if ! "$KOD/skript/installera.sh" >"$TMPDIR/installera-$i.log" 2>&1; then
+      underkant installera-igen "körning $i gav fel: $(tail -3 "$TMPDIR/installera-$i.log" | tr '\n' ' ')"; return
+    fi
+  done
+  [ "$(codesign -d -r- /Applications/TScribe.app 2>&1 | grep designated)" = "$krav" ] || { underkant installera-igen "signeringskravet ändrades"; return; }
+  [ "$(security find-identity -p codesigning | grep -c '"TScribe Signering"')" = "$certs" ] || { underkant installera-igen "antalet certifikat ändrades"; return; }
+  [ "$(shasum "$HOME/Library/Application Support/TScribe/ordlistor.json" "$HOME/Library/Preferences/se.eqe.tscribe.plist" 2>/dev/null)" = "$sum" ] \
+    || { underkant installera-igen "ordlistorna eller inställningarna ändrades"; return; }
+  [ "$(ls -R "$HOME/Transkriberingar" 2>/dev/null)" = "$lista" ] || { underkant installera-igen "~/Transkriberingar ändrades"; return; }
+  [ "$(plutil -extract TScribeCommit raw /Applications/TScribe.app/Contents/Info.plist)" = "$(git -C "$KOD" rev-parse HEAD)" ] \
+    || { underkant installera-igen "TScribeCommit är inte kodmappens HEAD"; return; }
+  tail -1 "$TMPDIR/installera-2.log" | grep -q "^TScribe är uppdaterad.$" || { underkant installera-igen "andra körningen skrev inte TScribe är uppdaterad."; return; }
+
+  # Tredje körningen, medan appen spelar in.
+  rot="$(mktemp -d /tmp/tscribe-prov.XXXXXX)"
+  klipp="$(skapa_klipp "$rot" sv-a Alva)"
+  if ! starta_app "$rot"; then underkant installera-igen "appen nådde inte redo i provläge"; return; fi
+  starta_spelare "$klipp"
+  open "tscribe://spela-in?paket=$SPELARE_ID"
+  if ! vanta_pa "$rot" spelarIn 15; then underkant installera-igen "inspelningen startade inte"; pkill -x TScribeSpelare; avsluta_app; return; fi
+  [ -f "$rot/upptagen" ] || { underkant installera-igen "filen upptagen skrevs inte"; pkill -x TScribeSpelare; avsluta_app; return; }
+  pid="$(pgrep -x TScribe)"
+  TSCRIBE_UPPTAGEN="$rot/upptagen" "$KOD/skript/installera.sh" >"$TMPDIR/installera-3.log" 2>&1; kod=$?
+  if [ $kod -ne 3 ]; then underkant installera-igen "tredje körningen gav avslutskod $kod, inte 3"; pkill -x TScribeSpelare; avsluta_app; return; fi
+  [ "$(pgrep -x TScribe)" = "$pid" ] || { underkant installera-igen "appen fick ett nytt process-id"; pkill -x TScribeSpelare; return; }
+  sleep 2
+  open "tscribe://stoppa?namn=Installera"
+  pkill -x TScribeSpelare
+  if ! vanta_pa "$rot" redo 120; then underkant installera-igen "inspelningen blev inte klar"; avsluta_app; return; fi
+  [ -f "$rot/upptagen" ] && { underkant installera-igen "filen upptagen finns kvar när inget pågår"; avsluta_app; return; }
+  avsluta_app
+  mapp="$rot/Transkriberingar/$(date +%Y-%m-%d)_Installera"
+  [ -s "$mapp/transkript.txt" ] || { underkant installera-igen "inget transkript: $(ls "$mapp" 2>/dev/null | tr '\n' ' ')"; return; }
+  godkant installera-igen
+  rm -rf "$rot"
+  open /Applications/TScribe.app
+}
+
+# vanta_falt <rot> <fält> <värde> <sekunder>: väntar tills ett fält i tillstand.json har värdet.
+vanta_falt() {
+  local i
+  for i in $(seq 1 $(($4 * 2))); do [ "$(falt "$1" "$2")" = "$3" ] && return 0; sleep 0.5; done
+  return 1
+}
+
+# Appen hittar och installerar sin egen uppdatering (steg 18, 10.8–10.9), mot en kopia av kodförrådet.
+fall_sjalvuppdatering() {
+  local t bar klon arbete rot klipp krav ny pid fore=$UNDERKANDA
+  t="$(mktemp -d /tmp/tscribe-sjalv.XXXXXX)"
+  bar="$t/kopia.git"; klon="$t/klon"; arbete="$t/arbete"
+  krav="$(codesign -d -r- /Applications/TScribe.app 2>&1 | grep designated)"
+  # 1. En bar kopia och en klon av den; bygg och installera från klonen.
+  git clone -q --bare "$KOD" "$bar" && git clone -q "$bar" "$klon" || { underkant sjalvuppdatering "kopian gick inte att göra"; return; }
+  if ! "$klon/skript/bygg.sh" >"$t/bygg-1.log" 2>&1; then underkant sjalvuppdatering "bygget från klonen misslyckades: $(tail -2 "$t/bygg-1.log" | tr '\n' ' ')"; return; fi
+  # 2. En tom incheckning i kopian.
+  git clone -q "$bar" "$arbete"
+  git -C "$arbete" -c user.name=Prov -c user.email=prov@example.invalid commit -q --allow-empty -m "Prov: tom incheckning"
+  git -C "$arbete" push -q origin main
+  ny="$(git -C "$arbete" rev-parse HEAD)"
+  # 3. Kontrollen hittar den.
+  rot="$(mktemp -d /tmp/tscribe-prov.XXXXXX)"
+  klipp="$(skapa_klipp "$rot" sv-a Alva)"
+  if ! starta_app "$rot"; then underkant sjalvuppdatering "appen nådde inte redo i provläge"; return; fi
+  open "tscribe://kontrollera?vad=app"
+  vanta_falt "$rot" app.tillganglig "$ny" 60 || { underkant sjalvuppdatering "steg 3: app.tillganglig är '$(falt "$rot" app.tillganglig)', inte $ny"; avsluta_app; return; }
+  # 4. Under en inspelning: ingen uppdatering.
+  starta_spelare "$klipp"
+  open "tscribe://spela-in?paket=$SPELARE_ID"
+  vanta_pa "$rot" spelarIn 15 || { underkant sjalvuppdatering "steg 4: inspelningen startade inte"; avsluta_app; return; }
+  open "tscribe://uppdatera-app"; sleep 2
+  [ "$(falt "$rot" fel)" = upptagen ] || underkant sjalvuppdatering "steg 4: fel är '$(falt "$rot" fel)', inte upptagen"
+  [ -z "$(falt "$rot" app.steg)" ] || underkant sjalvuppdatering "steg 4: en uppdatering startade"
+  open "tscribe://stoppa?namn=Sjalv1"; pkill -x TScribeSpelare
+  vanta_pa_nagot "$rot" "redo fel" 120
+  # 5. En inspelning som startar medan den nya versionen byggs skjuter upp bytet.
+  pid="$(pgrep -x TScribe)"
+  open "tscribe://uppdatera-app"
+  vanta_falt "$rot" app.steg uppdaterar 15 || { underkant sjalvuppdatering "steg 5: uppdateringen startade inte (fel '$(falt "$rot" fel)')"; avsluta_app; return; }
+  starta_spelare "$klipp"
+  open "tscribe://spela-in?paket=$SPELARE_ID"
+  vanta_pa_nagot "$rot" "spelarIn spelarInOchArbetar" 15 || { underkant sjalvuppdatering "steg 5: inspelningen startade inte"; avsluta_app; return; }
+  vanta_falt "$rot" app.steg "" 600 || { underkant sjalvuppdatering "steg 5: uppdateringen blev aldrig klar"; avsluta_app; return; }
+  [ "$(falt "$rot" fel)" = uppdateringUppskjuten ] || underkant sjalvuppdatering "steg 5: fel är '$(falt "$rot" fel)', inte uppdateringUppskjuten"
+  [ "$(pgrep -x TScribe)" = "$pid" ] || { underkant sjalvuppdatering "steg 5: appen fick ett nytt process-id"; return; }
+  open "tscribe://stoppa?namn=Sjalv2"; pkill -x TScribeSpelare
+  vanta_pa_nagot "$rot" "redo fel" 120
+  [ -s "$rot/Transkriberingar/$(date +%Y-%m-%d)_Sjalv2/transkript.txt" ] || underkant sjalvuppdatering "steg 5: inspelningen blev inte klar"
+  # 6. Nu byts appen.
+  open "tscribe://uppdatera-app"
+  for _ in $(seq 1 600); do p="$(pgrep -x TScribe)"; [ -n "$p" ] && [ "$p" != "$pid" ] && break; sleep 1; done
+  [ -n "$p" ] && [ "$p" != "$pid" ] || { underkant sjalvuppdatering "steg 6: appen startade aldrig om"; return; }
+  [ "$(plutil -extract TScribeCommit raw /Applications/TScribe.app/Contents/Info.plist)" = "$ny" ] || underkant sjalvuppdatering "steg 6: den installerade appen är inte den nya versionen"
+  [ "$(codesign -d -r- /Applications/TScribe.app 2>&1 | grep designated)" = "$krav" ] || underkant sjalvuppdatering "steg 6: signeringskravet ändrades"
+  [ -f "$HOME/Library/Logs/TScribe/uppdatering.log" ] || underkant sjalvuppdatering "steg 6: uppdatering.log saknas"
+  # 7. Den nya appen fungerar utan ny behörighetsfråga.
+  fall_hel "sjalvuppdatering (hel efter uppdatering)"
+  # 8. Tillbaka till den riktiga kodmappen.
+  "$KOD/skript/bygg.sh" >"$t/bygg-2.log" 2>&1 || underkant sjalvuppdatering "ombygget från kodmappen misslyckades"
+  if [ $UNDERKANDA -eq $fore ]; then godkant sjalvuppdatering; rm -rf "$t" "$rot"; fi
+}
+
 FALL=("$@")
-[ ${#FALL[@]} -eq 0 ] && FALL=(hel engelska ordlista samtidigt avbryt-i-ko bara-appen avbryt namn ombyggd vaken dodad)
+[ ${#FALL[@]} -eq 0 ] && FALL=(hel engelska ordlista samtidigt avbryt-i-ko bara-appen avbryt namn ombyggd vaken dodad fel spelare-dodad installera-igen sjalvuppdatering)
 for f in "${FALL[@]}"; do
   case "$f" in
     hel) fall_hel ;;
@@ -498,8 +716,12 @@ for f in "${FALL[@]}"; do
     samtidigt) fall_samtidigt ;;
     avbryt-i-ko) fall_avbryt_i_ko ;;
     vaken) fall_vaken ;;
-    modell) fall_modell ;;
+    modell|modell-saknas) fall_modell ;;
     dodad) fall_dodad ;;
+    fel) fall_fel ;;
+    spelare-dodad) fall_spelare_dodad ;;
+    installera-igen) fall_installera_igen ;;
+    sjalvuppdatering) fall_sjalvuppdatering ;;
     *) underkant "$f" "okänt fall" ;;
   esac
 done

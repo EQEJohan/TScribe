@@ -60,8 +60,14 @@ public struct WhisperAnrop: Sendable, Equatable {
     /// Var whisper-cli finns (6.1): inställningarna whisperSokvag och whisperReserv, sedan de fasta platserna.
     public static func hittaProgram(installningar: UserDefaults = .standard,
                                     finns: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) -> URL? {
-        let kandidater = [installningar.string(forKey: "whisperSokvag"), installningar.string(forKey: "whisperReserv"),
-                          "/opt/homebrew/bin/whisper-cli", "/usr/local/bin/whisper-cli"]
+        hittaProgram(sokvag: installningar.string(forKey: "whisperSokvag"),
+                     reserv: installningar.string(forKey: "whisperReserv"), finns: finns)
+    }
+
+    /// Som ovan, med inställningarnas värden givna; appen läser dem så i provläge (`<rot>/installningar.plist`).
+    public static func hittaProgram(sokvag: String?, reserv: String?, fastaPlatser: Bool = true,
+                                    finns: (String) -> Bool = { FileManager.default.isExecutableFile(atPath: $0) }) -> URL? {
+        let kandidater = [sokvag, reserv] + (fastaPlatser ? ["/opt/homebrew/bin/whisper-cli", "/usr/local/bin/whisper-cli"] : [])
         for k in kandidater.compactMap({ $0 }) where !k.isEmpty && finns(k) { return URL(fileURLWithPath: k) }
         return nil
     }

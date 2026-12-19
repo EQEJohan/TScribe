@@ -8,14 +8,14 @@ struct TScribeApp: App {
 
     var body: some Scene {
         MenuBarExtra {
-            Meny(tillstand: delegat.tillstand)
+            Meny(tillstand: delegat.tillstand, underhall: delegat.tillstand.underhall)
         } label: {
             Etikett(tillstand: delegat.tillstand)
         }
         .menuBarExtraStyle(.menu)
 
         Settings {
-            Installningsfonster(tillstand: delegat.tillstand)
+            Installningsfonster(tillstand: delegat.tillstand, underhall: delegat.tillstand.underhall)
         }
     }
 }
@@ -31,17 +31,6 @@ final class Appdelegat: NSObject, NSApplicationDelegate {
         tillstand.vidAvslut()
     }
 
-    /// Texterna i 7.4.
-    static func avslutsfraga(spelarIn: Bool, jobb: Int) -> String {
-        switch (spelarIn, jobb) {
-        case (true, 0): return "En inspelning pågår. Om du avslutar sparas ljudet, men det transkriberas inte nu."
-        case (true, 1): return "En inspelning pågår och en transkribering är inte klar. Om du avslutar sparas ljudet, men inget av det transkriberas nu."
-        case (true, _): return "En inspelning pågår och \(jobb) transkriberingar är inte klara. Om du avslutar sparas ljudet, men inget av det transkriberas nu."
-        case (false, 1): return "En transkribering pågår. Om du avslutar får du starta den igen från menyn."
-        default: return "\(jobb) transkriberingar är inte klara. Om du avslutar får du starta dem igen från menyn."
-        }
-    }
-
     func application(_ application: NSApplication, open urls: [URL]) {
         for url in urls { tillstand.hantera(url) }
     }
@@ -52,10 +41,13 @@ final class Appdelegat: NSObject, NSApplicationDelegate {
         if avslutAvklarat { return .terminateNow }
         let spelarIn = tillstand.spelarIn
         let jobb = tillstand.antalJobb
-        guard spelarIn || jobb > 0 else { return .terminateNow }
+        // Texterna i 7.4; en inspelning eller transkribering väger tyngre än en uppdatering.
+        guard let fraga = Underhallsregler.avslutsfraga(spelarIn: spelarIn, jobb: jobb, whisperArbetar: false,
+                                                        appUppdateras: tillstand.underhall.appUppdateras)
+        else { return .terminateNow }
         if tillstand.provlage == nil {
             let ruta = NSAlert()
-            ruta.messageText = Self.avslutsfraga(spelarIn: spelarIn, jobb: jobb)
+            ruta.messageText = fraga
             ruta.addButton(withTitle: "Avsluta")
             ruta.addButton(withTitle: "Fortsätt")
             NSApp.activate(ignoringOtherApps: true)
